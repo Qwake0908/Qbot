@@ -2,7 +2,7 @@
 
 import asyncio
 
-from astrbot.api import AstrBotConfig, ToolSet
+from astrbot.api import AstrBotConfig, FunctionTool, ToolSet
 from astrbot.api.event import AstrMessageEvent, MessageEventResult, filter
 from astrbot.api.platform import MessageType
 from astrbot.api.provider import ProviderRequest
@@ -13,6 +13,8 @@ from .permissions import Permissions
 from .persona import load_persona
 from .private_tasks import PrivateTaskTool
 from .qq_group_scene import QQGroupScenes
+from .qq_replies import PLATFORMS, QQReplies
+from .reply_policy import GUIDE
 
 
 class QbotPlugin(Star):
@@ -20,6 +22,7 @@ class QbotPlugin(Star):
         super().__init__(context)
         self.config = config if config is not None else {}
         self.permissions = Permissions(self.config)
+        self.qq_replies = QQReplies(context)
         self.scenes = QQGroupScenes(self, self.config.get("excluded_qq_groups", []))
 
     async def initialize(self) -> None:
@@ -116,3 +119,35 @@ class QbotPlugin(Star):
         block = f"<qbot_persona>\n{role}\n</qbot_persona>"
         if block not in current:
             req.system_prompt = f"{current}\n\n{block}" if current else block
+
+    @filter.on_waiting_llm_request()
+    async def prepare_qq_reply(self, event: AstrMessageEvent) -> None:
+        """Wait for a complete reply before choosing text or an image."""
+        if event.get_platform_name() in PLATFORMS:
+            event.set_extra("enable_streaming", False)
+            event.set_extra("enable_reasoning", False)
+
+    @filter.on_llm_request()
+    async def guide_qq_reply(
+        self, event: AstrMessageEvent, req: ProviderRequest
+    ) -> None:
+        if event.get_platform_name() not in PLATFORMS:
+            return
+        await self.prepare_qq_reply(event)
+        current = req.system_prompt or ""
+        if GUIDE not in current:
+            req.system_prompt = f"{current}\n\n{GUIDE}" if current else GUIDE
+
+    @filter.on_decorating_result(priority=-100)
+    async def format_qq_reply(self, event: AstrMessageEvent) -> None:
+        """Keep ordinary QQ replies short and render long Markdown locally."""
+        if event.get_platform_name() in PLATFORMS:
+            await self.qq_replies.decorate(event)
+
+    @filter.on_using_llm_tool(priority=-100)
+    async def format_qq_tool(
+        self, event: AstrMessageEvent, tool: FunctionTool, tool_args: dict | None
+    ) -> None:
+        """Cover native scheduled and proactive messages before delivery."""
+        if tool.name == "send_message_to_user" and tool_args:
+            await self.qq_replies.format_tool(event, tool_args)

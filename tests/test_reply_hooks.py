@@ -1,0 +1,333 @@
+"""Exercise the public Qbot reply hooks without contacting QQ or a model."""
+
+import base64
+import importlib
+import importlib.util
+import io
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+
+@unittest.skipUnless(importlib.util.find_spec("astrbot"), "Requires AstrBot")
+class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, ASTRBOT_ROOT=tmp))
+        root = Path(__file__).resolve().parents[1]
+        self.enterContext(patch.object(sys, "path", [str(root.parent), *sys.path]))
+        self.entry = importlib.import_module(f"{root.name}.main")
+        from astrbot.api.star import Context
+
+        self.plugin = self.entry.QbotPlugin(Mock(spec=Context))
+
+    def event(self, platform, *chain):
+        from astrbot.api.event import MessageEventResult, ResultContentType
+        from astrbot.api.platform import (
+            AstrBotMessage,
+            AstrMessageEvent,
+            MessageMember,
+            MessageType,
+            PlatformMetadata,
+        )
+
+        msg = AstrBotMessage()
+        group = platform == "qq_official_webhook"
+        msg.type = MessageType.GROUP_MESSAGE if group else MessageType.FRIEND_MESSAGE
+        msg.sender = MessageMember(user_id="user", nickname="User")
+        msg.group_id = "group" if group else ""
+        msg.message = []
+        event = AstrMessageEvent(
+            "question",
+            msg,
+            PlatformMetadata(platform, "demo", "test"),
+            msg.group_id or "user",
+        )
+        event.set_extra("enable_streaming", True)
+        event.set_extra("enable_reasoning", True)
+        if chain:
+            event.set_result(
+                MessageEventResult(
+                    chain=list(chain), result_content_type=ResultContentType.LLM_RESULT
+                )
+            )
+        return event
+
+    async def test_qq_waiting_and_request_guidance(self):
+        from astrbot.api.provider import ProviderRequest
+
+        for platform in ("qq_official", "qq_official_webhook"):
+            with self.subTest(platform=platform):
+                event = self.event(platform)
+                await self.plugin.prepare_qq_reply(event)
+                self.assertIs(event.get_extra("enable_streaming"), False)
+                self.assertIs(event.get_extra("enable_reasoning"), False)
+                req = ProviderRequest(prompt="question", system_prompt="Existing role")
+                await self.plugin.guide_qq_reply(event, req)
+                first = req.system_prompt
+                self.assertIn("Existing role", first)
+                self.assertIn("200", first)
+                self.assertIn("markdown", first.lower())
+                await self.plugin.guide_qq_reply(event, req)
+                self.assertEqual(req.system_prompt, first)
+                self.assertEqual(req.prompt, "question")
+
+    async def test_text_boundary_and_mixed_chain(self):
+        from PIL import Image as Pillow
+
+        from astrbot.api.message_components import Image, Plain
+
+        short = "文" * 200
+        event = self.event("qq_official", Plain(short))
+        await self.plugin.format_qq_reply(event)
+        (part,) = event.get_result().chain
+        self.assertIsInstance(part, Plain)
+        self.assertEqual(part.text, short)
+
+        data = io.BytesIO()
+        Pillow.new("RGB", (2, 2)).save(data, "PNG")
+        original = Image.fromBytes(data.getvalue())
+        for platform, parts in (
+            ("qq_official", [Plain(short + "字")]),
+            ("qq_official_webhook", [Plain("甲" * 100), Plain("乙" * 101), original]),
+        ):
+            with self.subTest(platform=platform):
+                event = self.event(platform, *parts)
+                await self.plugin.format_qq_reply(event)
+                chain = event.get_result().chain
+                self.assertTrue(all(isinstance(item, Image) for item in chain))
+                files = [item.file for item in chain]
+                if original in parts:
+                    self.assertEqual(files.count(original.file), 1)
+                    files.remove(original.file)
+                self.assertTrue(files)
+                for file in files:
+                    self.assertTrue(file.startswith("base64://"))
+                    raw = base64.b64decode(
+                        file.removeprefix("base64://"), validate=True
+                    )
+                    with Pillow.open(io.BytesIO(raw)) as page:
+                        page.load()
+                        self.assertGreater(min(page.size), 2)
+
+    async def test_render_failure_returns_short_message(self):
+        from astrbot.api.message_components import Plain
+
+        event = self.event("qq_official", Plain("长" * 201))
+        target = f"{self.entry.__package__}.qq_replies.render_pages"
+        with patch(target, side_effect=RuntimeError("internal-error")) as render:
+            await self.plugin.format_qq_reply(event)
+        render.assert_called()
+        (reply,) = event.get_result().chain
+        self.assertIsInstance(reply, Plain)
+        self.assertTrue(0 < len(reply.text.strip()) <= 200)
+        self.assertNotIn("internal-error", reply.text)
+
+    async def test_non_qq_unchanged(self):
+        from astrbot.api.message_components import Plain
+        from astrbot.api.provider import ProviderRequest
+
+        event = self.event("telegram", Plain("文" * 201))
+        req = ProviderRequest(prompt="question", system_prompt="Existing role")
+        await self.plugin.prepare_qq_reply(event)
+        await self.plugin.guide_qq_reply(event, req)
+        await self.plugin.format_qq_reply(event)
+        self.assertIs(event.get_extra("enable_streaming"), True)
+        self.assertIs(event.get_extra("enable_reasoning"), True)
+        self.assertEqual(req.system_prompt, "Existing role")
+        (reply,) = event.get_result().chain
+        self.assertEqual(reply.text, "文" * 201)
+
+    async def test_digest_and_prefixed_answer(self):
+        from astrbot.api.message_components import Image, Plain
+
+        for text in ["# 今日新闻\n## 本地\n开馆。\n## 科技\n发射。", "答" * 199]:
+            event = self.event("qq_official", Plain(text))
+            self.plugin.context.get_config.return_value = {
+                "platform_settings": {"reply_prefix": "助手 "}
+            }
+            await self.plugin.format_qq_reply(event)
+            self.assertIsInstance(event.get_result().chain[0], Image)
+            self.assertIs(event.get_result().use_t2i_, False)
+
+    async def test_proactive_tool_reaches_qq_as_local_image(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        from astrbot.api.agents import AgentContextWrapper, AstrAgentContext
+        from astrbot.api.platform import Platform
+        from astrbot.core.astr_agent_runtime.hooks import MainAgentHooks
+        from astrbot.core.astr_agent_runtime.tools.message_tools import (
+            SendMessageToUserTool,
+        )
+        from astrbot.core.platform.sources.qqofficial import (
+            qqofficial_platform_adapter as ws,
+        )
+        from astrbot.core.star.star import star_map
+        from astrbot.core.star.star_handler import star_handlers_registry
+
+        event = self.event("qq_official_webhook")
+        event.source = "cron"
+        target = event.unified_msg_origin
+        context = self.plugin.context
+        context.get_config.return_value = {
+            "provider_settings": {"computer_use_runtime": "none"}
+        }
+        wrapper = AgentContextWrapper(context=AstrAgentContext(context, event))
+        tool = SendMessageToUserTool()
+        messages = [
+            {"type": "plain", "text": "甲" * 100},
+            {"type": "plain", "text": "乙" * 101},
+        ]
+        args = {"messages": messages, "session": target}
+        handler = next(
+            h
+            for h in star_handlers_registry.get_handlers_by_module_name(
+                self.entry.__name__
+            )
+            if h.handler_name == "format_qq_tool"
+        )
+        metadata = SimpleNamespace(
+            activated=True,
+            reserved=False,
+            plugin_id="qbot",
+            name="Qbot",
+            display_name="Qbot",
+        )
+        self.addCleanup(event.cleanup_temporary_local_files)
+        with (
+            patch.dict(star_map, {self.entry.__name__: metadata}),
+            patch.object(handler, "handler", self.plugin.format_qq_tool),
+        ):
+            await MainAgentHooks().on_tool_start(wrapper, tool, args)
+        (part,) = args["messages"]
+        self.assertEqual(part["type"], "image")
+        path = Path(part["path"])
+        self.assertTrue(path.is_file())
+        self.assertEqual(args["session"], target)
+        self.assertEqual(len(messages), 2)
+        context.send_message = AsyncMock(return_value=True)
+        result = await tool.call(wrapper, **args)
+        self.assertIn("Message sent", result)
+        session, chain = context.send_message.await_args.args
+        self.assertEqual(str(session), target)
+        config = {
+            "id": "test",
+            "appid": "123",
+            "secret": "test-only",
+            "enable_group_c2c": True,
+            "enable_guild_direct_message": False,
+        }
+        with (
+            patch.object(ws, "botClient", return_value=Mock()),
+            patch.object(Platform, "send_by_session", new_callable=AsyncMock),
+        ):
+            import asyncio
+
+            adapter = ws.QQOfficialPlatformAdapter(config, {}, asyncio.Queue())
+            adapter.remember_session_scene(session.session_id, "group")
+            upload = adapter.client.api._http.request = AsyncMock(
+                return_value={"file_uuid": "fake", "file_info": "fake"}
+            )
+            post = adapter.client.api.post_group_message = AsyncMock(
+                return_value={"id": "fake"}
+            )
+            await adapter.send_by_session(session, chain)
+            upload.assert_awaited_once()
+            data = upload.await_args.kwargs["json"]["file_data"]
+            self.assertEqual(base64.b64decode(data), path.read_bytes())
+            post.assert_awaited_once()
+            self.assertEqual(post.await_args.kwargs["msg_type"], 7)
+            self.assertFalse(post.await_args.kwargs.get("content"))
+        event.cleanup_temporary_local_files()
+        self.assertFalse(path.exists())
+
+    async def test_proactive_caption_fallback_and_isolation(self):
+        from astrbot.core.astr_agent_runtime.tools.message_tools import (
+            SendMessageToUserTool,
+        )
+
+        tool = SendMessageToUserTool()
+        file = {
+            "type": "file",
+            "url": "https://example.invalid/table",
+            "text": "长" * 140,
+        }
+        args = {"messages": [{"type": "plain", "text": "长" * 61}, file]}
+        await self.plugin.format_qq_tool(self.event("telegram"), tool, args)
+        self.assertEqual(args["messages"][1], file)
+        event = self.event("qq_official")
+        with patch(
+            f"{self.entry.__package__}.qq_replies.render_pages",
+            side_effect=ValueError("secret"),
+        ):
+            await self.plugin.format_qq_tool(event, tool, args)
+        summary, attachment = args["messages"]
+        self.assertIn("节选", summary["text"])
+        self.assertLessEqual(len(summary["text"]), 200)
+        self.assertNotIn("secret", summary["text"])
+        self.assertEqual(attachment, {"type": "file", "url": file["url"]})
+        other = {
+            "messages": [{"type": "plain", "text": "文" * 201}],
+            "session": "other:FriendMessage:user",
+        }
+        self.plugin.context.get_platform_inst.return_value.meta.return_value.name = (
+            "telegram"
+        )
+        await self.plugin.format_qq_tool(event, tool, other)
+        self.assertEqual(other["messages"][0]["type"], "plain")
+
+    async def test_channel_requires_local_file_and_cleanup(self):
+        from types import SimpleNamespace
+
+        from astrbot.api.message_components import Plain
+        from astrbot.core.platform.sources.qqofficial.qqofficial_message_event import (
+            QQOfficialMessageEvent,
+        )
+
+        event = self.event("qq_official", Plain("长" * 222))
+        event.message_obj.raw_message = SimpleNamespace(channel_id="demo")
+        self.addCleanup(event.cleanup_temporary_local_files)
+        await self.plugin.format_qq_reply(event)
+        text, _, path, *_ = await QQOfficialMessageEvent._parse_to_qqofficial(
+            event.get_result()
+        )
+        self.assertFalse(text)
+        self.assertTrue(path and Path(path).is_file())
+        event.cleanup_temporary_local_files()
+        self.assertFalse(Path(path).exists())
+
+    async def test_tool_counts_plain_components_like_the_native_sender(self):
+        from astrbot.core.astr_agent_runtime.tools.message_tools import (
+            SendMessageToUserTool,
+        )
+
+        event = self.event("qq_official")
+        self.addCleanup(event.cleanup_temporary_local_files)
+        tool = SendMessageToUserTool()
+        args = {
+            "messages": [
+                {"type": "plain", "text": "文" * 200},
+                {"type": "plain", "text": 0},
+            ]
+        }
+        await self.plugin.format_qq_tool(event, tool, args)
+        self.assertEqual(args["messages"][0]["type"], "image")
+
+    async def test_advanced_user_page_stays_copyable(self):
+        from astrbot.api.message_components import Plain
+
+        event = self.event("qq_official")
+        event.role = "admin"
+        self.plugin.config["advanced_users"] = [f"test:{i:032X}" for i in range(6)]
+        for page in (1, 2):
+            event.message_str = f"高级用户列表 {page}"
+            event.set_result(await self.plugin.list_advanced_users(event))
+            await self.plugin.format_qq_reply(event)
+            (part,) = event.get_result().chain
+            self.assertIsInstance(part, Plain)
+            self.assertLessEqual(len(part.text), 200)
+            self.assertIn(f"{(page - 1) * 5:032X}", part.text)

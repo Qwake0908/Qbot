@@ -7,3 +7,6 @@ permissions.py
 persona.py
 private_tasks.py
 qq_group_scene.py
+qq_replies.py
+reading_card.py
+reply_policy.py

@@ -67,11 +67,15 @@ def _list_users(event: AstrMessageEvent, permissions: Permissions) -> str:
     ):
         return "用法：/高级用户列表 [页码]"
     page = int(parts[1]) if len(parts) == 2 else 1
-    pages = (len(users) + 9) // 10
+    # Keep QQ OpenIDs copyable under the 200-character text limit.
+    size = (
+        5 if event.get_platform_name() in ("qq_official", "qq_official_webhook") else 10
+    )
+    pages = (len(users) + size - 1) // size
     if page > pages:
         return f"共 {pages} 页，请重新输入页码。"
     return f"当前平台高级用户（第 {page}/{pages} 页）\n" + "\n".join(
-        users[(page - 1) * 10 : page * 10]
+        users[(page - 1) * size : page * size]
     )
 
 
