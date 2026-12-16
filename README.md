@@ -9,10 +9,10 @@ Qbot 是面向群聊与私聊的 AstrBot 插件。它加载 Markdown 人设，�
 在带有版本标签的 Git 仓库根目录运行以下命令。脚本从指定标签生成插件包，工作区内的改动不会进入 ZIP。
 
 ```sh
-bash scripts/package.sh v0.11.0
+bash scripts/package.sh v0.12.0
 ```
 
-通过 AstrBot 插件管理页面上传 `dist/v0.11.0/astrbot_plugin_qbot.zip`，确认 Qbot 已启用且版本一致。维护者请参阅[版本发布与回滚](AGENTS.md#8-版本发布与回滚)。
+通过 AstrBot 插件管理页面上传 `dist/v0.12.0/astrbot_plugin_qbot.zip`，确认 Qbot 已启用且版本一致。维护者请参阅[版本发布与回滚](AGENTS.md#8-版本发布与回滚)。
 
 Qbot 保留框架与其他插件已有的系统提示。如果由 Qbot 独立管理角色，请将 AstrBot 的人格设为无，并检查会话是否单独指定了人格。
 
@@ -119,6 +119,21 @@ groups = ["qq_main:example_group"]
 - `platforms` 填平台类型。QQ 官方 WebSocket 和 Webhook 均写 `qq`，Telegram 写 `telegram`。名单逐项填写 `平台实例ID:用户ID` 或 `平台实例ID:群ID`。管理员无需为私有角色逐一登记，但不能越过平台限制、停用设置或将私有角色用于群聊。自动唤醒事件仅可使用公开角色。
 - 访问权限和切换权限分别检查。名单不授予高级用户或管理员身份。角色列表只展示当前可见的角色，切换隐藏角色和不存在的角色得到相同提示。
 - 每条新消息重新检查已保存的选择。失去访问权时，依次尝试当前允许的默认角色和 `assistant`。均不可用时不注入人设。原有选择和历史消息仍保留。关闭角色不会撤回已发消息，也不会从 Git 历史中移除已公开的文件。
+
+### 按角色选择 AstrBot Skill
+
+Skill 只存一份，位置为 AstrBot 的 `data/skills/<技能名>/SKILL.md`。使用 AstrBot 管理面板维护共享库，在人设中分别勾选技能。Qbot 插件的「按角色选择 AstrBot Skill 清单」每行填写一条映射。以下示例仅给讲解员分配地图技能清单。
+
+```text
+*=qbot-skills-empty
+museum=qbot-skills-map
+```
+
+- 清单 ID 对应专供技能选择的 AstrBot 人设。系统提示词、预设对话及自定义错误提示保持空白，工具选择保留默认值（`tools=null`）。角色提示词和工具筛选仍由 Qbot 负责。多个角色可以共用同一清单。
+- 启用映射时必须保留一条 `*=` 规则，指向明确不勾选任何技能的清单（`skills=[]`）。只填第一行即可为所有角色关闭技能。角色专用清单应显式选择技能。没有匹配、清单失效或角色被撤权时，按当次实际角色重新选择，无法使用专用清单就回到空清单。
+- 插件映射列表留空时完全沿用 AstrBot 行为。AstrBot 4.30.5 的「无人设」和 `skills=null` 都会列出全部已启用的本地技能。不要用它们充当空清单。映射重复、缺少有效空清单或无法取得独立消息配置时，Qbot 停止该次模型请求，避免意外列出其他技能。
+- AstrBot 4.30.5 的创建接口要求非空提示词。新建专用清单时可先创建一个未绑定的人设，再通过管理 API 的 `PUT /api/v1/personas/{id}` 将 `system_prompt` 更新为空字符串，核实清单后再绑定。请勿把这些清单设为共享默认角色。
+- Qbot 在 AstrBot 组装请求之前只修改当条消息的配置快照。清单由 [AstrBot 原生注入](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.5/astrbot/core/astr_agent_runtime/main_agent/persona.py#L182-L283)，包含技能名称、简介和路径，不包含正文。此功能只控制清单的可见性。未开启计算机工具时无法通过原生工具读取正文或执行脚本。通用本地文件工具可能读取整个技能库，请勿将密钥或需隔离的角色资料存入公共库。
 
 ### 安装本地角色
 

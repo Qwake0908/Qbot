@@ -10,5 +10,11 @@
     "type": "list",
     "default": [],
     "hint": "每项填写 平台实例ID:机器人AppID:群OpenID。保存并重载插件后移除该记录，且不再记录该群。只影响 Qbot 的场景恢复，停发请另行停用定时任务。"
+  },
+  "skill_profiles": {
+    "description": "按角色选择 AstrBot Skill 清单",
+    "type": "list",
+    "default": [],
+    "hint": "每行填写 角色标识=清单ID，例如 assistant=news。启用时需包含 *=qbot-skills-empty 作为空清单。清单对应 AstrBot 的空白人设，仅选择技能，不填提示词或预设对话。列表留空时沿用 AstrBot 原有设置。"
   }
 }

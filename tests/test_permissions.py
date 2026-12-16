@@ -301,6 +301,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
                 {
                     "advanced_users": ["demo:" + USER],
                     "excluded_qq_groups": ["demo:123:group"],
+                    "skill_profiles": [],
                 },
             )
             user = self.event("权限", sender=USER)

@@ -17,6 +17,7 @@ role_access.py
 role_sessions.py
 role_store.py
 role_tools.py
+skill_profiles.py
 state_tools.py
 roles/assistant/prompts/help.md
 roles/assistant/prompts/identity.md

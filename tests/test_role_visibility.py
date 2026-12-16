@@ -108,6 +108,117 @@ class RoleVisibilityTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("museum", current)
             self.assertNotIn("Sample prompt for museum", req.system_prompt)
 
+    async def check_skill_profile(self, role, profile, **chat):
+        from astrbot.api.provider import ProviderRequest
+        from astrbot.core.config.snapshot import AstrBotConfigSnapshot
+
+        agent = {
+            "runtime": "astrbot",
+            "config": {"persona": {"persona_id": "[%None]"}},
+        }
+        snapshot = AstrBotConfigSnapshot({"agent": agent}, {})
+        context = self.plugin.context
+        context.get_config.return_value = snapshot
+        context.persona_manager.get_persona_v3_by_id.side_effect = lambda name: {
+            "name": name,
+            "prompt": "",
+            "begin_dialogs": [],
+            "_begin_dialogs_processed": [],
+            "custom_error_message": None,
+            "tools": None,
+            "skills": ["map"] if name == "qbot-skills-map" else [],
+        }
+        event = self.event("Hello", **chat)
+        await self.plugin.prepare_qq_reply(event)
+        self.assertEqual(snapshot["agent"]["config"]["persona"]["persona_id"], profile)
+        req = ProviderRequest()
+        await self.plugin.inject_persona(event, req)
+        self.assertIn(f"Sample prompt for {role}", req.system_prompt)
+
+    async def test_skill_profile_follows_role_and_live_mapping(self):
+        self.plugin.config["skill_profiles"] = [
+            "*=qbot-skills-empty",
+            "museum=qbot-skills-map",
+        ]
+        await self.check_skill_profile("assistant", "qbot-skills-empty")
+        await self.command("切换角色 museum")
+        await self.check_skill_profile("museum", "qbot-skills-map")
+        await self.check_skill_profile("assistant", "qbot-skills-empty", group="group")
+        self.plugin.config["skill_profiles"] = ["*=qbot-skills-empty"]
+        await self.check_skill_profile("museum", "qbot-skills-empty")
+
+    async def test_revoked_role_uses_assistant_skills_despite_saved_selection(self):
+        self.plugin.config["skill_profiles"] = [
+            "*=qbot-skills-empty",
+            "museum=qbot-skills-map",
+        ]
+        await self.command("切换角色 museum")
+        await self.check_skill_profile("museum", "qbot-skills-map")
+        self.access.write_text(ACCESS.replace("demo:vip", "demo:other"))
+        await self.check_skill_profile("assistant", "qbot-skills-empty")
+        self.access.write_text(ACCESS)
+        await self.check_skill_profile("museum", "qbot-skills-map")
+
+    async def test_skill_profiles_fail_closed_without_overriding_shared_settings(self):
+        from astrbot.core.config.snapshot import AstrBotConfigSnapshot
+
+        context = self.plugin.context
+        base = {"agent": {"runtime": "astrbot", "config": {
+            "persona": {"persona_id": "[%None]"}
+        }}}
+        empty = {"name": "empty", "prompt": "", "skills": [], "tools": None}
+        context.persona_manager.get_persona_v3_by_id.return_value = empty
+        self.plugin.config["skill_profiles"] = ["*=empty"]
+        context.get_config.return_value = base
+        event = self.event("Hello")
+        await self.plugin.prepare_qq_reply(event)
+        self.assertTrue(event.is_stopped())
+        self.assertEqual(base["agent"]["config"]["persona"]["persona_id"], "[%None]")
+
+        for settings in (["*=empty", "*=other"], ["missing"], ["assistant=empty"]):
+            context.get_config.return_value = AstrBotConfigSnapshot(base, {})
+            self.plugin.config["skill_profiles"] = settings
+            event = self.event("Hello")
+            await self.plugin.prepare_qq_reply(event)
+            self.assertTrue(event.is_stopped())
+
+        self.plugin.config["skill_profiles"] = ["*=empty"]
+        for invalid in (None, dict(empty, skills=None), dict(empty, skills=["map"])):
+            context.persona_manager.get_persona_v3_by_id.return_value = invalid
+            event = self.event("Hello")
+            await self.plugin.prepare_qq_reply(event)
+            self.assertTrue(event.is_stopped())
+
+    async def test_unsafe_role_skill_list_falls_back_to_empty(self):
+        from astrbot.core.config.snapshot import AstrBotConfigSnapshot
+
+        self.plugin.config["skill_profiles"] = ["*=empty", "assistant=other"]
+        context = self.plugin.context
+        empty = {"name": "empty", "prompt": "", "skills": [], "tools": None}
+        other = dict(empty, name="other", skills=["map"])
+        for invalid in (
+            None, dict(other, prompt="different persona"),
+            dict(other, tools=[]), dict(other, begin_dialogs=["intro", "reply"]),
+            dict(other, skills=None), dict(other, custom_error_message="hidden"),
+        ):
+            snapshot = AstrBotConfigSnapshot(
+                {"agent": {"runtime": "astrbot", "config": {}}}, {}
+            )
+            context.get_config.return_value = snapshot
+            context.persona_manager.get_persona_v3_by_id.side_effect = [empty, invalid]
+            event = self.event("Hello")
+            await self.plugin.prepare_qq_reply(event)
+            self.assertFalse(event.is_stopped())
+            self.assertEqual(snapshot["agent"]["config"]["persona"]["persona_id"], "empty")
+
+    async def test_empty_plugin_mapping_keeps_native_selection(self):
+        self.plugin.config["skill_profiles"] = []
+        event = self.event("Hello")
+        await self.plugin.prepare_qq_reply(event)
+        self.assertFalse(event.is_stopped())
+        self.plugin.context.get_config.assert_not_called()
+        self.plugin.context.persona_manager.get_persona_v3_by_id.assert_not_called()
+
     async def test_allowlist_and_live_revocation(self):
         roles = await self.command("角色列表")
         self.assertIn("assistant", roles)

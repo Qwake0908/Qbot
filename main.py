@@ -21,6 +21,7 @@ from .qq_replies import PLATFORMS, QQReplies
 from .reply_policy import GUIDE
 from .role_sessions import RoleSessions
 from .role_tools import RoleRequest, role_tools
+from .skill_profiles import select_skills
 from .state_tools import attach_state, clear_saved_data
 
 
@@ -317,8 +318,21 @@ class QbotPlugin(Star):
 
     @filter.on_waiting_llm_request()
     async def prepare_qq_reply(self, event: AstrMessageEvent) -> None:
-        """Select the provider before AstrBot builds the model request."""
+        """Select the Skill list and provider before AstrBot builds the request."""
         role = await self._persona(event)
+        profiles = self.config.get("skill_profiles", [])
+        if profiles:
+            try:
+                selected = select_skills(
+                    self.context, event, role.role_id if role else "", profiles
+                )
+            except Exception as exc:
+                # Skipping selection would expose all skills on a persona-less bot.
+                event.stop_event()
+                self.logger.error("Qbot 无法隔离 Skill，已停止请求（%s）。", type(exc).__name__)
+                return
+            if not selected:
+                self.logger.warning("Qbot 角色的 Skill 清单不可用，本轮使用空清单。")
         if role and role.provider:
             try:
                 self._check_provider(role)
