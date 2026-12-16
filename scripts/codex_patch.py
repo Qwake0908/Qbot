@@ -65,6 +65,7 @@ def _allowed(name: str) -> bool:
         return name in _ROOT or name.endswith((".py", ".md"))
     return (
         module
+        or name in {"qbot/qq/card.css", "qbot/qq/layout.js"}
         or (parts[0] == "tests" and name.endswith((".py", ".txt", ".md", ".json")))
         or (parts[0] == "docs" and name.endswith((".md", ".txt")))
         or (parts[0] == "scripts" and name.endswith((".py", ".sh", ".txt")))

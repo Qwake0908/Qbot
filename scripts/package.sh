@@ -33,7 +33,8 @@ role_file="^roles/$identifier/(role\.toml|prompts/$identifier\.md|resources/($se
 
 declare -A seen=()
 for file in "${files[@]}"; do
-    [[ $file =~ $root_file || $file =~ $python_file || $file =~ $role_file ]] ||
+    [[ $file =~ $root_file || $file =~ $python_file || $file =~ $role_file ||
+        $file == qbot/qq/card.css || $file == qbot/qq/layout.js ]] ||
         fail "不支持的插件文件名 $file"
     [[ ! ${seen[$file]+yes} ]] || fail "打包清单重复列出 $file"
     seen[$file]=1

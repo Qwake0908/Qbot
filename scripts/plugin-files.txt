@@ -14,7 +14,11 @@ qbot/commands/roles.py
 qbot/commands/users.py
 qbot/permissions.py
 qbot/qq/__init__.py
+qbot/qq/card.css
 qbot/qq/card.py
+qbot/qq/layout.js
+qbot/qq/markup.py
+qbot/qq/mathtext.py
 qbot/qq/policy.py
 qbot/qq/replies.py
 qbot/qq/scenes.py

@@ -19,6 +19,10 @@ class PluginLayoutTest(unittest.TestCase):
         self.assertCountEqual(
             [name for name in manifest if name.endswith(".py")], {"main.py", *modules}
         )
+        self.assertCountEqual(
+            [name for name in manifest if name.endswith((".css", ".js"))],
+            ["qbot/qq/card.css", "qbot/qq/layout.js"],
+        )
         for name in manifest:
             with self.subTest(path=name):
                 self.assertTrue((root / name).is_file())
@@ -102,6 +106,27 @@ class PackageTest(unittest.TestCase):
             )
             self.assertEqual(z.read(paths[-1]), b"tagged")
 
+    def test_qq_renderer_uses_tagged_code_and_assets(self):
+        files = {
+            "qbot/qq/card.css": "p { color: black; }",
+            "qbot/qq/layout.js": "const width = 1000;",
+            "qbot/qq/markup.py": "markup = True",
+            "qbot/qq/mathtext.py": "formula = 'π'",
+        }
+        folder = self.root / "qbot/qq"
+        folder.mkdir(parents=True)
+        for name, content in files.items():
+            (self.root / name).write_text(content)
+        (folder / "draft.js").write_text("excluded")
+        self.tag_with_files(*files)
+        (folder / "layout.js").write_text("draft")
+        result = self.package("v1.0.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(self.root / "dist/v1.0.0/astrbot_plugin_qbot.zip") as z:
+            self.assertNotIn("qbot/qq/draft.js", z.namelist())
+            for name, content in files.items():
+                self.assertEqual(z.read(name), content.encode())
+
     def test_root_modules_only_allowed_for_legacy_rollbacks(self):
         (self.root / "permissions.py").write_text("legacy")
         for version in ("0.12.0", "0.13.0", "0.14.0", "1.0.0"):
@@ -182,6 +207,11 @@ class PackageTest(unittest.TestCase):
             "qbot/../main.py",
             "qbot/.hidden.py",
             "qbot/module.pyc",
+            "qbot/qq/card.js",
+            "qbot/qq/layout.css",
+            "qbot/qq/layout.js.map",
+            "qbot/card.css",
+            "qbot/chat/layout.js",
             "qbot/readme.md",
             "qbot/__main__.py",
             "qbot/ChatInfo.py",

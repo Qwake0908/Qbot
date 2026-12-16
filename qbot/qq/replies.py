@@ -10,16 +10,10 @@ from astrbot.api.message_components import Image, Plain
 from astrbot.api.platform import MessageSession
 from astrbot.api.star import Context, StarTools
 
+from .card import DEFAULT_THEME, THEMES, CardRenderer
 from .policy import is_news, needs_card, preview
 
 PLATFORMS = ("qq_official", "qq_official_webhook")
-
-
-def render_pages(text: str, news: bool) -> list[bytes]:
-    # Keep the short-text path working even on installations without image support.
-    from .card import render_pages as render
-
-    return render(text, news)
 
 
 def _write_png(png: bytes) -> str:
@@ -63,13 +57,13 @@ def _target_is_qq(context: Context, event: AstrMessageEvent, session) -> bool:
 
 
 class QQReplies:
-    def __init__(self, context: Context):
+    def __init__(self, context: Context, theme: str | None = None):
         self.context = context
-        self._workers = asyncio.Semaphore(2)
+        self.theme = theme if theme in THEMES else DEFAULT_THEME
+        self.renderer = CardRenderer()
 
     async def _render(self, text, question):
-        async with self._workers:
-            return await asyncio.to_thread(render_pages, text, is_news(text, question))
+        return await self.renderer.render(text, is_news(text, question), self.theme)
 
     async def decorate(self, event: AstrMessageEvent) -> None:
         result = event.get_result()
@@ -119,7 +113,7 @@ class QQReplies:
                 images = [Image.fromBytes(data) for data in pages]
             result.chain = [*others[:index], *images, *others[index:]]
         except Exception as exc:
-            logger.warning("Qbot 长图生成失败，改发节选（%s）。", type(exc).__name__)
+            logger.warning("Qbot 长图生成失败，改发文字（%s）。", type(exc).__name__)
 
     async def format_tool(self, event: AstrMessageEvent, args: dict) -> None:
         # send_message_to_user sends directly, bypassing the decoration hook.
@@ -163,5 +157,5 @@ class QQReplies:
             args["messages"] = [*others[:index], *images, *others[index:]]
         except Exception as exc:
             logger.warning(
-                "Qbot 主动消息长图生成失败，改发节选（%s）。", type(exc).__name__
+                "Qbot 主动消息长图生成失败，改发文字（%s）。", type(exc).__name__
             )

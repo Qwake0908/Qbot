@@ -490,6 +490,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
                 {
                     "advanced_users": ["demo:" + USER],
                     "excluded_qq_groups": ["demo:123:group"],
+                    "qq_card_theme": self.schema["qq_card_theme"]["default"],
                     "skill_profiles": [],
                 },
             )

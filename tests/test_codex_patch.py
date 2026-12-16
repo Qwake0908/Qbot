@@ -26,6 +26,8 @@ class CodexPatchTest(unittest.TestCase):
             "permissions.py": "rules\n",
             "qbot/permissions.py": "access rules\n",
             "qbot/__init__.py": "",
+            "qbot/qq/card.css": "body {}",
+            "qbot/qq/layout.js": "const width = 900;",
             "qbot/commands/__init__.py": "",
             "qbot/commands/codex.py": "admin only\n",
             "qbot/commands/info.py": "help\n",
@@ -38,6 +40,8 @@ class CodexPatchTest(unittest.TestCase):
             ".env": "private",
             "credentials.py": "private",
             "other/project.py": "other",
+            "qbot/qq/draft.js": "excluded",
+            "qbot/qq/draft.css": "excluded",
         }.items():
             target = self.repo / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -74,10 +78,20 @@ class CodexPatchTest(unittest.TestCase):
         del files["README.md"]
         files["main.py"] = "中文\n+diff --git a/x b/y\nno final newline"
         files["scripts/run.sh"] = "changed\n"
+        files["qbot/qq/card.css"] = "p { margin: 0; }"
+        files["qbot/qq/layout.js"] = "const width = 1000;"
         files["tests/test_it.py"] = ""
         result, paths = broker.diff(self.repo, self.base, files)
         self.assertEqual(
-            paths, ["README.md", "main.py", "scripts/run.sh", "tests/test_it.py"]
+            paths,
+            [
+                "README.md",
+                "main.py",
+                "qbot/qq/card.css",
+                "qbot/qq/layout.js",
+                "scripts/run.sh",
+                "tests/test_it.py",
+            ],
         )
         self.assertIn("diff --git a/main.py b/main.py", result)
         self.assertEqual(self.git("status", "--porcelain"), b"")
@@ -142,6 +156,11 @@ class CodexPatchTest(unittest.TestCase):
             "qbot/__init__.py",
             "qbot/deep/path/info.py",
             "qbot/chat/settings.toml",
+            "qbot/qq/card.js",
+            "qbot/qq/layout.css",
+            "qbot/qq/layout.js.map",
+            "qbot/card.css",
+            "qbot/chat/layout.js",
             "qbot/chat/tokens.py",
             "qbot/chat/../other.py",
         ):

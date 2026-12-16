@@ -11,6 +11,13 @@
     "default": [],
     "hint": "每项填写 平台实例ID:机器人AppID:群OpenID。保存并重载插件后移除该记录，且不再记录该群。只影响 Qbot 的场景恢复，停发请另行停用定时任务。"
   },
+  "qq_card_theme": {
+    "description": "QQ 长图样式",
+    "type": "string",
+    "options": ["paper", "jade", "night"],
+    "default": "paper",
+    "hint": "jade 青玉、paper 书卷、night 夜航。仅用于已开启长图的角色。"
+  },
   "skill_profiles": {
     "description": "按角色选择 AstrBot Skill 清单",
     "type": "list",

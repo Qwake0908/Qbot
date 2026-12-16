@@ -1,28 +1,44 @@
 # QQ 消息
 
-适用于 AstrBot 的 QQ 官方 WebSocket 和 Webhook 适配器。新安装时可直接使用默认助手。
+适用于 AstrBot 的 QQ 官方 WebSocket 和 Webhook 适配器。默认助手开启长图，其他新角色默认关闭。在[角色卡](roles.md)的 `[features]` 中设置 `qq_reply_policy = true` 即可开启。关闭时沿用 AstrBot 的流式和推理展示设置，Qbot 不提示限长，也不将该角色的消息转图。
 
 ## 长回答如何显示
 
-默认助手开启长图，其他新角色默认关闭。在[角色卡](roles.md)的 `[features]` 中设置 `qq_reply_policy = true` 即可开启。关闭时保留 AstrBot 的流式和推理展示设置，不提示限长，也不将回复或主动消息转为图片。
+在 AstrBot 的 Qbot 插件配置中选择「QQ 长图样式」。默认书卷（`paper`）使用暖色纸面和宋体，也可选青玉（`jade`）或夜航（`night`）。同一选择用于所有已开启长图的角色。
 
 | 内容 | 发送形式 |
 | --- | --- |
-| 普通问答 | 提示模型尽量控制在 100 字以内。含前缀不超过 200 字时直接发送文字 |
-| 超过 200 字的回答 | 在本地将 Markdown 渲染成 PNG |
+| 普通问答 | 尽量控制在 100 字以内。含前缀不超过 200 字时直接发送文字 |
+| 超过 200 字的回答 | 本地渲染为 PNG |
+| 数学公式 | 行内 `$...$`、`\(...\)` 和独立公式 `$$...$$`、`\[...\]` 均会触发转图，代码中的公式示例除外 |
 | 结构化的多条新闻简报 | 即使不足 200 字也可转图，短的单条消息仍可发文字 |
+| 个别公式无法排版 | 在原位置显示 TeX 源文，其余内容正常排版 |
 | 超出图片容量 | 末页标注节选 |
-| 渲染失败 | 回退为标注了节选的短文字 |
+| 渲染失败 | 短回复保留原文，超长回复发标注了节选的短文字 |
 
 Qbot 等完整回复生成后再判断发送方式，关闭本轮流式发送和推理展示。普通回复合并统计所有文字片段，标点、空格、换行、Markdown 标记和 AstrBot 回复前缀都计入。定时任务等主动消息在调用 `send_message_to_user` 前处理，鉴权和发送仍由 AstrBot 完成。其他插件直接发给平台的消息不经过此流程。
 
 ### 排版和依赖
 
-新闻简报用一级标题开头，可附引用段作为摘要。每条新闻用二级标题，正文后附来源。渲染器不执行 HTML，也不会下载 Markdown 引用的图片。
+使用 Markdown 写正文。一级标题后可用引用段作摘要，二级标题划分章节。支持列表、表格和带语言名的代码围栏。新闻每条一节，正文后附来源。链接显示名称和域名，图片只显示说明文字。
 
-- 图片宽 1000 像素，正文字号 42 像素，单张最高 7680 像素。长文自动分页，最多 4 张，输入上限 16,000 字符。图片中的链接显示名称和域名，无法点击。
-- AstrBot 4.30.5 官方镜像已包含 Pillow、markdown-it-py 和 Noto CJK 字体。自建环境还需核对 Noto Sans CJK 常规及粗体、Noto Serif CJK 粗体的简体中文 TTC 文件。缺少依赖时仍可使用短回复。
-- 频道和主动消息生成的临时图片交给 AstrBot 清理。
+- Markdown-it 禁用原始 HTML，Pygments 高亮常用语言，KaTeX 使用本地字体。浏览器禁用网络，不会请求消息中的网址或将正文发送给外部渲染服务。
+- 图片宽 1000 像素，正文 42 像素，单张最高 7680 像素。长文自动分页，最多 4 张，输入上限 16,000 个字符。单条消息最多排版 128 个公式，每个不超过 2,048 个字符。过宽公式先缩放，仍放不下时改为可换行源码。
+- Chromium 按需启动，每次渲染使用独立上下文，最多同时处理两条消息。插件卸载时关闭浏览器。频道和主动消息的临时图片交给 AstrBot 清理。
+
+### 在 Docker 中启用长图
+
+AstrBot 4.30.5 官方镜像已有 markdown-it-py、Pygments 和 Noto CJK 字体。使用[长图镜像定义](../deploy/renderer.Dockerfile)补充 Playwright、Chromium 和 KaTeX。在仓库根目录执行以下命令，构建上下文仅包含部署目录。
+
+```sh
+docker build -f deploy/renderer.Dockerfile \
+  --build-arg ASTRBOT_IMAGE=docker.io/soulter/astrbot:v4.30.5 \
+  -t qbot-astrbot:4.30.5-render1 deploy
+```
+
+在 Compose 中将 AstrBot 的 `image` 改为上述本地标签，保留原有用户和数据挂载，使用 `docker compose up -d --no-deps --pull never astrbot` 更新。升级 AstrBot 时按新基础镜像重新构建并验证。日常更新 Qbot 只需替换插件包。若要回滚，恢复配套的旧版插件和原镜像引用，再重建 AstrBot 容器。
+
+自行准备环境时，按镜像定义安装 [Playwright](https://playwright.dev/python/docs/browsers) 对应的 Chromium Headless Shell 和系统库，将 [KaTeX](https://katex.org/docs/browser) 发行包的 `dist` 目录设为 `QBOT_KATEX_DIR`。保留其许可证、`katex.min.js`、`katex.min.css` 及 `fonts/*.woff2`。运行账户需要能够读取上述文件、执行浏览器并写入临时目录。
 
 ## 重启后如何恢复群聊投递
 

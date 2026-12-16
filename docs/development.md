@@ -11,7 +11,7 @@
 | 选择模型、设置思考等级、限制私聊任务创建 | [qbot/chat/](../qbot/chat/) 下的 `models.py`、`effort.py` 和 `tasks.py` |
 | 角色的加载与可见性 | [qbot/roles/](../qbot/roles/) 下的 `persona.py` 解析角色卡，`access.py` 校验规则，`sessions.py` 保存选择 |
 | 角色的素材、存档和技能 | [tools.py](../qbot/roles/tools.py) 读取素材，[state.py](../qbot/roles/state.py) 与 [store.py](../qbot/roles/store.py) 管理存档，[skills.py](../qbot/roles/skills.py) 选择清单 |
-| QQ 回复与群消息投递 | [qbot/qq/](../qbot/qq/) 下的 `policy.py` 判断是否转图，`card.py` 排版，`replies.py` 处理消息，`scenes.py` 恢复群场景 |
+| QQ 回复与群消息投递 | [qbot/qq/](../qbot/qq/) 下的 `policy.py` 判断是否转图，`mathtext.py` 识别公式，`markup.py` 转换 Markdown，`card.py` 调用 Chromium，`card.css` 和 `layout.js` 负责样式与分页，`replies.py` 处理消息，`scenes.py` 恢复群场景 |
 
 [roles/](../roles/) 存放随插件公开分发的角色卡，和 [qbot/roles/](../qbot/roles/) 中的 Python 代码分开管理。要调整助手的表达风格，直接看 [助手提示词](../roles/assistant/prompts/)。私有角色安装与公开导出见[角色指南](roles.md)。
 
@@ -37,7 +37,7 @@ bash scripts/setup.sh
 | --- | --- |
 | 指令和权限 | `test_permissions.py`、`test_effort.py`、`test_private_tasks.py` |
 | 角色和存档 | `test_cards.py`、`test_role_*.py`、`test_resources.py`、`test_state_tools.py` |
-| QQ 消息与长图 | `test_qq_group_scene.py`、`test_reply_*.py`、`test_astrbot.py` |
+| QQ 消息与长图 | `test_qq_group_scene.py`、`test_reply_*.py`、`test_mathtext.py`、`test_astrbot.py` |
 | 目录与发行包 | `test_package.py`、`test_publish_roles.py`、`test_codex_*.py` |
 
 [测试](../tests/) 使用临时目录、虚构事件和模拟发送接口。不会调用真实模型或向 QQ 发送消息。真实平台投递需另行验证。

@@ -23,6 +23,7 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
         from astrbot.api.star import Context
 
         self.plugin = self.entry.QbotPlugin(Mock(spec=Context))
+        self.addAsyncCleanup(self.plugin.terminate)
         self.plugin.get_kv_data = AsyncMock(return_value=None)
         self.plugin.data_dir = Path(tmp)
         self.select_role("assistant")
@@ -198,6 +199,7 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
         original = Image.fromBytes(data.getvalue())
         for platform, parts in (
             ("qq_official", [Plain(short + "字")]),
+            ("qq_official", [Plain(r"结果是 $\sqrt{2}$。")]),
             ("qq_official_webhook", [Plain("甲" * 100), Plain("乙" * 101), original]),
         ):
             with self.subTest(platform=platform):
@@ -223,7 +225,7 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
         from astrbot.api.message_components import Plain
 
         event = self.event("qq_official", Plain("长" * 201))
-        target = f"{self.entry.__package__}.qbot.qq.replies.render_pages"
+        target = f"{self.entry.__package__}.qbot.qq.card.CardRenderer.render"
         with patch(target, side_effect=RuntimeError("internal-error")) as render:
             await self.plugin.format_qq_reply(event)
         render.assert_called()
@@ -367,7 +369,7 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args["messages"][1], file)
         event = self.event("qq_official")
         with patch(
-            f"{self.entry.__package__}.qbot.qq.replies.render_pages",
+            f"{self.entry.__package__}.qbot.qq.card.CardRenderer.render",
             side_effect=ValueError("secret"),
         ):
             await self.plugin.format_qq_tool(event, tool, args)

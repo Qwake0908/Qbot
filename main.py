@@ -41,8 +41,11 @@ class QbotPlugin(Star):
         self._personas: WeakKeyDictionary[AstrMessageEvent, Persona | None] = (
             WeakKeyDictionary()
         )
-        self.qq_replies = QQReplies(context)
+        self.qq_replies = QQReplies(context, self.config.get("qq_card_theme"))
         self.scenes = QQGroupScenes(self, self.config.get("excluded_qq_groups", []))
+
+    async def terminate(self) -> None:
+        await self.qq_replies.renderer.close()
 
     async def initialize(self) -> None:
         self.data_dir = StarTools.get_data_dir("astrbot_plugin_qbot")

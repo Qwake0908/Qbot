@@ -16,7 +16,7 @@ Qbot 是一个 AstrBot 插件，让 QQ 群聊和私聊各自使用合适的助�
 
 ## 安装
 
-准备好 Linux、Python 3.12+ 和已接入聊天模型的 AstrBot。已验证 AstrBot 4.30.5 官方镜像。
+准备好 Linux、Python 3.12+ 和已接入聊天模型的 AstrBot。使用 QQ 长图和数学公式时，先按[长图安装说明](docs/qq.md#在-docker-中启用长图)准备浏览器和字体。
 
 1. 在装有 Git 和 Bash 的机器上，从最近的发行标签构建插件包。
 

@@ -23,18 +23,49 @@ class ReplyPolicyTest(unittest.TestCase):
         self.assertTrue(is_news("今天的快讯", ""))
 
     def test_fallback_is_labeled_and_bounded(self):
+        self.assertEqual(preview(r"$\sqrt{2}$"), r"$\sqrt{2}$")
         for text in ["字" * 16000, "# 标题\n" + "较长的句子。" * 40, "  " * 150]:
             self.assertIn("节选", preview(text))
             self.assertLessEqual(len(preview(text, prefix="前" * 120)), 80)
 
 
 @unittest.skipUnless(
-    importlib.util.find_spec("astrbot"), "Requires AstrBot image dependencies"
+    all(importlib.util.find_spec(name) for name in ("playwright", "PIL", "markdown_it")),
+    "Requires local QQ card renderer dependencies",
 )
-class CardTest(unittest.TestCase):
-    def test_fixed_markdown_is_offline(self):
+class CardTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        from qbot.qq.card import CardRenderer
+        from playwright.async_api import Page
+
+        self.renderer = CardRenderer()
+        self.addAsyncCleanup(self.renderer.close)
+        self.frames = []
+        self.requests = []
+        original = Page.screenshot
+
+        async def record(page, *args, **kwargs):
+            self.frames.append(await page.evaluate("""() => ({
+                footer: document.querySelector("footer").textContent,
+                label: document.querySelector("aside").textContent,
+                theme: document.body.className,
+                math: document.querySelectorAll(".tex .katex").length,
+                display: document.querySelectorAll(".katex-display").length,
+                failures: [...document.querySelectorAll(".literal")].map(t => t.textContent),
+                urls: document.querySelectorAll("img,script,iframe,a,object").length,
+                highlight: !!document.querySelector("pre .kn"),
+                intact: [...document.querySelectorAll(".tex")].every(
+                    t => t.scrollWidth <= t.clientWidth + 2
+                )
+            })"""))
+            return await original(page, *args, **kwargs)
+
+        self.enterContext(patch.object(Page, "screenshot", record))
+
+    async def test_fixed_markdown_is_offline(self):
         from PIL import Image
-        from qbot.qq.card import WIDTH, _blocks, render_pages
+        from qbot.qq.card import WIDTH
+        from qbot.qq.markup import render_markdown
 
         markdown = """# 公园新闻
 > 本周开放 **两场** 活动
@@ -51,51 +82,100 @@ class CardTest(unittest.TestCase):
 print('中文')
 ~~~
 """
-        blocks = list(_blocks(markdown))
-        self.assertEqual(
-            [b.kind for b in blocks],
-            ["title", "quote", "section", "body", "body", "table", "table", "code"],
-        )
-        self.assertIn(("两场", "bold"), blocks[1].spans)
-        self.assertIn((" (example.org)", "source"), blocks[3].spans)
-        with patch(
-            "socket.socket.connect", side_effect=AssertionError("Network access")
-        ):
-            (page,) = render_pages(markdown, True)
+        html = render_markdown(markdown)
+        for tag in ("h1", "blockquote", "h2", "ol", "table", "pre", "code"):
+            self.assertIn(f"<{tag}>", html)
+        self.assertEqual(html.count("<tr>"), 2)
+        self.assertEqual(html.count("<li>"), 2)
+        self.assertIn("<strong>两场</strong>", html)
+        self.assertIn(" (example.org)", html)
+        self.assertIn("说明图", html)
+        self.assertNotIn("https:", html)
+        self.assertNotIn("<img", html)
+        browser = await self.renderer._connect()
+        original = browser.new_page
+
+        async def watch_requests(**kwargs):
+            page = await original(**kwargs)
+            page.on("request", self.requests.append)
+            return page
+
+        self.enterContext(patch.object(browser, "new_page", watch_requests))
+        with patch("socket.socket.connect", side_effect=AssertionError("Network access")):
+            (page,) = await self.renderer.render(markdown, True)
+        self.assertEqual(self.requests, [])
+        self.assertEqual(self.frames[0]["label"], "新闻简报")
         with Image.open(BytesIO(page)) as image:
             self.assertEqual(image.format, "PNG")
             self.assertEqual(image.width, WIDTH)
             self.assertGreater(image.height, WIDTH)
             image.verify()
 
-    def test_long_text_wrap_and_page_bounds(self):
+    async def test_long_text_wrap_and_page_bounds(self):
         from PIL import Image
-        from qbot.qq.card import MAX_HEIGHT, WIDTH, render_pages
+        from qbot.qq.card import MAX_HEIGHT, WIDTH
 
         text = "# 说明\n\n" + ("较长内容，按段落阅读。" * 70 + "\n\n") * 4
-        pages = render_pages(text)
+        pages = await self.renderer.render(text)
         self.assertGreater(len(pages), 1)
-        for raw in pages:
+        for i, raw in enumerate(pages, 1):
+            self.assertIn(f"{i}  /  {len(pages)}", self.frames[i - 1]["footer"])
             with Image.open(BytesIO(raw)) as page:
                 self.assertEqual(page.width, WIDTH)
                 self.assertLessEqual(page.height, MAX_HEIGHT)
                 page.verify()
 
-    def test_page_limit_flags_partial_content(self):
-        from qbot.qq import card as reading_card
-        from PIL import ImageDraw
+    async def test_page_limit_flags_partial_content(self):
+        from qbot.qq import card
+        with patch.object(card, "MAX_PAGES", 1), patch.object(card, "MAX_HEIGHT", 1200):
+            self.assertEqual(len(await self.renderer.render("很长" * 1000)), 1)
+        self.assertIn("仅展示部分", self.frames[0]["footer"])
+        with patch.object(card, "MAX_CHARS", 20):
+            await self.renderer.render("中" * 21)
+        self.assertIn("仅展示部分", self.frames[-1]["footer"])
 
-        labels = []
-        original = ImageDraw.ImageDraw.text
+    async def test_offline_math_code_and_themes_in_isolated_contexts(self):
+        from qbot.qq.card import THEMES
 
-        def record(self, xy, text, *args, **kwargs):
-            labels.append(text)
-            return original(self, xy, text, *args, **kwargs)
+        text = r"""# 验算
+已知 $x^2$ 与 \(y\)，未知命令 $\notAnEquation$。
+$$\frac{1}{2}$$
+\[\begin{pmatrix}1&0\\0&1\end{pmatrix}\]
 
-        with (
-            patch.object(reading_card, "MAX_PAGES", 1),
-            patch.object(reading_card, "MAX_HEIGHT", 1200),
-            patch.object(ImageDraw.ImageDraw, "text", record),
-        ):
-            self.assertEqual(len(reading_card.render_pages("很长" * 1000)), 1)
-        self.assertTrue(any("仅展示部分" in t for t in labels))
+~~~python
+from math import pi
+~~~
+
+<script>throw 1</script> ![外链](https://example.invalid/x)
+"""
+        browser = await self.renderer._connect()
+        for theme in THEMES:
+            with self.subTest(theme=theme):
+                (png,) = await self.renderer.render(text, theme=theme)
+                self.assertTrue(png.startswith(b"\x89PNG"))
+                frame = self.frames[-1]
+                self.assertEqual(frame["theme"], theme)
+                self.assertEqual(frame["math"], 4)
+                self.assertEqual(frame["display"], 2)
+                self.assertEqual(frame["failures"], [r"\notAnEquation"])
+                self.assertEqual(frame["urls"], 0)
+                self.assertTrue(frame["intact"])
+                self.assertTrue(frame["highlight"])
+                self.assertIs(await self.renderer._connect(), browser)
+                self.assertEqual(browser.contexts, [])
+
+    async def test_oversized_equation_stays_on_the_page(self):
+        source = "+".join(["x"] * 80)
+        (png,) = await self.renderer.render("$$" + source + "$$")
+        self.assertTrue(png.startswith(b"\x89PNG"))
+        self.assertEqual(self.frames[0]["failures"], [source])
+        self.assertTrue(self.frames[0]["intact"])
+
+    async def test_missing_browser_can_reconnect_and_rejects_unknown_styles(self):
+        with self.assertRaises(ValueError):
+            await self.renderer.render("文字", theme='"><img src=x>')
+        first = await self.renderer._connect()
+        await first.close()
+        await self.renderer.render(r"$\sqrt{2}$")
+        self.assertIsNot(first, await self.renderer._connect())
+        self.assertEqual(self.frames[-1]["math"], 1)
