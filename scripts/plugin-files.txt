@@ -3,4 +3,5 @@ _conf_schema.json
 main.py
 metadata.yaml
 persona.py
+private_tasks.py
 qq_group_scene.py

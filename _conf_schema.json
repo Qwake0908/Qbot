@@ -1,4 +1,10 @@
 {
+  "advanced_users": {
+    "description": "Qbot 高级用户",
+    "type": "list",
+    "default": [],
+    "hint": "每项填写 平台实例ID:发送者ID，可从私聊 /sid 获取。名单内用户和 AstrBot 管理员可在私聊创建定时任务。留空时仅管理员可创建。"
+  },
   "excluded_qq_groups": {
     "description": "清理并排除的 QQ 群场景",
     "type": "list",
