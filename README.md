@@ -1,14 +1,18 @@
 # Qbot
 
-Qbot 是面向群聊与私聊的 AstrBot 插件。它按顺序为对话加载 Markdown 人设，聊天历史由 AstrBot 管理。
+Qbot 是面向群聊与私聊的 AstrBot 插件。它为对话加载 Markdown 人设，并为 QQ 官方机器人保存已确认的群聊场景。两项功能各自独立。所有启用插件的会话共用一套人设，各自的对话历史由 AstrBot 管理。
 
 ## 安装
 
-在仓库根目录从版本标签打包，通过 AstrBot 的插件管理页面上传生成的 ZIP 文件。
+适用于 Linux、Python 3.12 及以上版本，已在 AstrBot 4.30.5 上测试。插件只依赖 AstrBot 和 Python 标准库。
+
+在带有版本标签的 Git 仓库根目录运行以下命令。脚本从指定标签生成插件包，工作区内的改动不会进入 ZIP。
 
 ```sh
-git archive --format=zip --output=astrbot_plugin_qbot.zip v0.1.0 -- LICENSE main.py metadata.yaml persona.py
+bash scripts/package.sh v0.2.0
 ```
+
+通过 AstrBot 插件管理页面上传 `dist/v0.2.0/astrbot_plugin_qbot.zip`，确认 Qbot 已启用且版本一致。维护者请参阅[版本发布与回滚](AGENTS.md#8-版本发布与回滚)。
 
 Qbot 保留框架与其他插件已有的系统提示。如果由 Qbot 独立管理角色，请将 AstrBot 的人格设为无，并检查会话是否单独指定了人格。
 
@@ -39,9 +43,35 @@ modules = ["identity", "style"]
 
 只有部署维护者可以配置人设。人设不授予工具或用户权限，也不会自动开通联网搜索、定时任务或消息推送。不要把密钥或不应被模型读取的资料写进人设。
 
+## QQ 群聊场景恢复
+
+适用于 AstrBot 的 QQ 官方 WebSocket 和 Webhook 适配器。AstrBot 4.30.5 的 QQ 群和频道共用群消息类型，适配器在内存中记录具体场景。重启后，在收到该群第一条消息前，原生适配器可能跳过主动群发。Qbot 将已确认的群聊场景保存在 AstrBot 插件键值存储中，供下次启动使用。
+
+### 初次使用
+
+1. 安装或更新插件后，让目标群发一条能到达 Qbot 的普通消息。只接收提及时，请在群里 @ 机器人一次。无需为此开启全量群消息。
+2. Qbot 核对当前适配器、机器人连接和原始事件的 `group_openid`。只有该值与消息群标识一致时才记录。QQ 私聊、频道、消息正文和历史会话列表都不能用来推断群号。
+3. 插件初始化、插件热重载和平台加载时，Qbot 按平台实例 ID 和机器人 AppID 查找匹配记录，调用适配器的 `remember_session_scene` 恢复群场景。更换平台实例 ID 或机器人后，需在对应群重新接收消息。
+
+记录保存在插件键 `qq_group_scenes_v1` 下，每条只包含平台实例 ID、机器人 AppID 和群 OpenID。重复接收同一群的消息不会重复写入。部署时需持久化 AstrBot 数据目录。记录不含消息正文、成员资料、消息 ID 或凭据。
+
+### 清理与停用
+
+当前两个适配器没有向插件转发退群事件。退群后请先停用该群的定时任务，再到 Qbot 插件配置的「清理并排除的 QQ 群场景」中添加一项，格式为 `平台实例ID:机器人AppID:群OpenID`。例如，平台实例为 `demo`、AppID 为 `10001`、群 OpenID 为 `exampleGroup` 时，填写 `demo:10001:exampleGroup`。群 OpenID 可从该群会话标识的末段获取，请勿填写 QQ 群号。
+
+保存配置并重载插件后，Qbot 会移除匹配的持久记录，并跳过该群的后续记录。移除排除项后需重新接收该群消息。停用插件会停止记录和恢复，保留已存数据。清理和停用都不会清空适配器当前运行时的缓存，也不会撤销腾讯权限。
+
+### 适用范围与验证
+
+- Qbot 只恢复场景。主动消息需要群主在 QQ 中授权，发送仍由 AstrBot 和平台处理。Qbot 不会创建定时任务或补发已错过的消息。
+- [QQ 场景接口](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.5/astrbot/core/platform/sources/qqofficial/qqofficial_platform_adapter.py#L640-L648) 属于具体适配器。升级后如果接口缺失或存储读取失败，检查插件警告。人设可以继续使用，适配器也可通过新群消息自行识别场景。
+- 验证实际投递时，选择允许主动发言的测试群，先完成一次记录。在获准重启的测试环境中重启 AstrBot，保持该群安静，待 QQ 连接就绪后用原生未来任务发送测试消息，以手机 QQ 的实际接收结果为准。
+
 ## 验证
 
 ```sh
 bash scripts/setup.sh
 .venv/bin/python -m unittest discover -s tests -v
 ```
+
+打包测试需要 Bash 和 Git，使用临时仓库验证标签和打包清单。基础测试覆盖人设加载、群与频道区分、账号隔离、并发写入、清理和故障恢复。安装 AstrBot 及 QQ 适配器依赖后，同一命令还会验证模型请求钩子，以及两个 QQ 适配器在恢复前后的群发送行为。测试使用临时人设、虚构事件和模拟发送接口，不调用模型或向真实会话发送消息。
