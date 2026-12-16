@@ -125,6 +125,13 @@ class Permissions:
         except Exception:
             return False
 
+    def can_set_effort(self, event: AstrMessageEvent) -> bool:
+        """Require an administrator's own message, as for the provider command."""
+        if getattr(event, "source", None) is not None or event.event_kind != "message":
+            return False
+        role = self.role(event)
+        return role is not None and role.allows(Action.CONFIGURE_BOT)
+
     def can_switch_role(self, event: AstrMessageEvent) -> bool:
         """Only a human administrator can change a shared group role."""
         if getattr(event, "source", None) is not None or event.event_kind != "message":

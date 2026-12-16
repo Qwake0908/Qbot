@@ -1,5 +1,6 @@
 LICENSE
 _conf_schema.json
+chat_effort.py
 codex_commands.py
 main.py
 metadata.yaml

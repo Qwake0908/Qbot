@@ -9,6 +9,7 @@ from astrbot.api.platform import MessageType
 from astrbot.api.provider import Provider, ProviderRequest
 from astrbot.api.star import Context, Star, StarTools
 
+from .chat_effort import ChatEffort
 from .codex_commands import handle_codex
 from .permission_commands import handle_command
 from .permissions import Permissions
@@ -27,6 +28,7 @@ class QbotPlugin(Star):
         super().__init__(context)
         self.config = config if config is not None else {}
         self.permissions = Permissions(self.config)
+        self.effort = ChatEffort(self, self.permissions)
         self.roles = RoleSessions(self, self.permissions)
         self._personas: WeakKeyDictionary[AstrMessageEvent, Persona | None] = (
             WeakKeyDictionary()
@@ -74,6 +76,29 @@ class QbotPlugin(Star):
             self.logger.error("Qbot 开发服务请求异常（%s）。", type(exc).__name__)
             text = "开发请求未确认，请先用 /codex 状态 查询。"
         return event.plain_result(text).use_t2i(False).use_markdown(False)
+
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @filter.command("effort")
+    async def effort_command(self, event: AstrMessageEvent) -> MessageEventResult:
+        """查看当前会话的思考等级，指定档位或用 default 恢复默认。"""
+        event.should_call_llm(True)
+        try:
+            if self.permissions.can_set_effort(event):
+                text = await self.effort.command(event, await self._persona(event))
+            else:
+                text = "仅 AstrBot 管理员可使用 /effort。"
+        except Exception as exc:
+            self.logger.error("Qbot 思考等级操作失败（%s）。", type(exc).__name__)
+            text = "无法确认思考等级，请稍后用 /effort 查询。"
+        return event.plain_result(text).use_t2i(False).use_markdown(False)
+
+    @filter.on_llm_request(priority=-110)
+    async def apply_effort(self, event: AstrMessageEvent, req: ProviderRequest) -> None:
+        """Use the final model after role selection, without changing shared settings."""
+        try:
+            await self.effort.apply(event, req)
+        except Exception as exc:
+            self.logger.warning("Qbot 未应用思考等级（%s）。", type(exc).__name__)
 
     @filter.command("权限")
     async def show_permissions(self, event: AstrMessageEvent) -> MessageEventResult:

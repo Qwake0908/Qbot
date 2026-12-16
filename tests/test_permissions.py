@@ -48,7 +48,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         }
         self.assertEqual(
             set(self.commands),
-            {"权限", "高级用户列表", "添加高级用户", "移除高级用户", "切换角色", "角色列表", "当前角色", "codex"},
+            {"权限", "高级用户列表", "添加高级用户", "移除高级用户", "切换角色", "角色列表", "当前角色", "codex", "effort"},
         )
 
     def event(self, text, *, sender=ADMIN, platform="demo", group=""):
@@ -129,6 +129,25 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         result = await getattr(self.plugin, handler.handler_name)(event)
         self.assertTrue(event.call_llm)
         return result.chain[0].text
+
+    async def test_effort_qq_group_command_and_admin_filter(self):
+        from unittest.mock import AsyncMock
+
+        self.plugin._persona = AsyncMock(return_value=None)
+        self.plugin.put_kv_data = AsyncMock()
+        provider = Mock(spec=self.entry.Provider)
+        provider.provider_config = {"provider_source_id": "magpie"}
+        provider.get_model.return_value = "minimax-cn/DeepSeek-Flash"
+        self.plugin.context.get_using_provider_async.return_value = provider
+        for webhook in (False, True):
+            event = await self.qq_group("effort low", [], webhook=webhook)
+            self.assertIn("low", await self.invoke(event))
+            self.assertEqual(self.plugin.put_kv_data.await_args.args[1], "low")
+        user = self.event("effort max", sender=USER)
+        filters = self.commands["effort"].event_filters
+        self.assertFalse(all(f.filter(user, {}) for f in filters))
+        self.assertIn("管理员", await self.invoke(user, bypass_filter=True))
+        self.assertEqual(self.plugin.put_kv_data.await_count, 2)
 
     async def test_codex_command_admin_private_and_no_llm_fallback(self):
         self.plugin.data_dir = self.path.parent
