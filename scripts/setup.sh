@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 if [[ ! -e .venv && ! -L .venv ]]; then
     python_bin=$(command -v python3.12 || command -v python3)
     "$python_bin" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else "Qbot requires Python 3.12+")'
-    # Ubuntu 的精简安装可能只有 venv，当前检查仅依赖标准库。
+    # 检查只使用标准库，缺少 ensurepip 时也可以创建虚拟环境。
     if "$python_bin" -c 'import ensurepip' 2>/dev/null; then
         "$python_bin" -m venv .venv
     else

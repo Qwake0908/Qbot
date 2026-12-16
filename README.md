@@ -1,17 +1,7 @@
 # Qbot
 
-Qbot 是面向群聊上下文问答的 Python 助手项目。当前提供开发规范和 Python 环境检查。
+Qbot 是面向群聊的 Python 问答助手，目标是结合当前会话中可用的消息理解问题和追问。计划通过 AstrBot 插件优先接入腾讯官方 QQ 机器人，后续在 Telegram 复用问答逻辑。
 
-## Codex Cloud
+## 项目状态
 
-选择仓库 `Qwake0908/Qbot` 和分支 `main`，在 Install script 中填写以下命令，Start skill 留空。
-
-```bash
-bash scripts/setup.sh
-```
-
-## 本地开发
-
-在 Linux 仓库根目录执行同一条命令。脚本使用 Python 3.12 或更高版本创建或复用 `.venv`，并通过内存数据库检查 SQLite。检查只依赖 Python 标准库。
-
-后续命令可直接使用 `.venv/bin/python`。开发约定见 [AGENTS.md](AGENTS.md)。
+当前仓库提供[项目规范](AGENTS.md)和可选的[环境检查脚本](scripts/setup.sh)。脚本检查 Python 3.12 及以上版本的虚拟环境和 SQLite。机器人插件尚未实现。
