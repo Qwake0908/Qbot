@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build the plugin from an annotated tag, including that tag's file list.
 set -euo pipefail
+export LC_ALL=C
 cd "$(dirname "$0")/.."
 
 fail() { printf '%s\n' "$1" >&2; exit 1; }
@@ -13,16 +14,27 @@ commit=$(git rev-parse --verify "$ref^{commit}")
 version=$(git show "$commit:metadata.yaml" | sed -nE 's/^version: *"([0-9.]+)" *$/\1/p')
 [[ v$version == "$tag" ]] || fail '标签与 metadata.yaml 中的版本不一致'
 
-manifest=$(git show "$commit:scripts/plugin-files.txt")
+[[ $(git ls-tree "$commit" -- scripts/plugin-files.txt) == "100644 blob "* ]] ||
+    fail '打包清单缺失或类型错误'
+# Bash 会丢弃 NUL，先将它替换成文件名中禁止的字符。
+manifest=$(git cat-file blob "$commit:scripts/plugin-files.txt" | tr '\0' '?')
 mapfile -t files <<< "$manifest"
-for required in main.py metadata.yaml LICENSE; do
-    grep -Fxq "$required" <<< "$manifest" || fail "打包清单缺少 $required"
-done
+
+root_file='^(LICENSE|metadata\.yaml|_conf_schema\.json|[a-zA-Z_][a-zA-Z0-9_]*\.py)$'
+identifier='[a-z][a-z0-9_-]{0,63}'
+segment='[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}'
+role_file="^roles/$identifier/(role\.toml|prompts/$identifier\.md|resources/($segment/)*$segment\.(txt|md))$"
+
+declare -A seen=()
 for file in "${files[@]}"; do
-    [[ $file =~ ^(LICENSE|metadata\.yaml|_conf_schema\.json|[a-zA-Z_][a-zA-Z0-9_]*\.py)$ ]] ||
-        fail "不支持的插件文件名 $file"
+    [[ $file =~ $root_file || $file =~ $role_file ]] || fail "不支持的插件文件名 $file"
+    [[ ! ${seen[$file]+yes} ]] || fail "打包清单重复列出 $file"
+    seen[$file]=1
     [[ $(git ls-tree "$commit" -- "$file") == "100644 blob "* ]] ||
         fail "清单文件缺失或类型错误 $file"
+done
+for required in main.py metadata.yaml LICENSE; do
+    [[ ${seen[$required]+yes} ]] || fail "打包清单缺少 $required"
 done
 
 out="dist/$tag/astrbot_plugin_qbot.zip"

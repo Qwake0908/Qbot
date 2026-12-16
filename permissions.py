@@ -71,6 +71,15 @@ class Permissions:
             return Role.ADVANCED
         return Role.MEMBER
 
+    def can_switch_role(self, event: AstrMessageEvent) -> bool:
+        """Only a human administrator can change a shared group role."""
+        if getattr(event, "source", None) is not None or event.event_kind != "message":
+            return False
+        role = self.role(event)
+        if event.get_message_type() == MessageType.GROUP_MESSAGE:
+            return role is Role.ADMIN
+        return role is not None and role.allows(Action.SWITCH_ROLE_CARD)
+
     async def change(self, event: AstrMessageEvent, uid: str, *, add: bool) -> bool:
         """Serialize edits. Return False only for a membership already as requested."""
         async with self._lock:

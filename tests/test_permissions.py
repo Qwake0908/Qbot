@@ -47,7 +47,8 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
             if isinstance(f, CommandFilter)
         }
         self.assertEqual(
-            set(self.commands), {"权限", "高级用户列表", "添加高级用户", "移除高级用户"}
+            set(self.commands),
+            {"权限", "高级用户列表", "添加高级用户", "移除高级用户", "切换角色"},
         )
 
     def event(self, text, *, sender=ADMIN, platform="demo", group=""):

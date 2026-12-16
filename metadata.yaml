@@ -1,7 +1,7 @@
 name: astrbot_plugin_qbot
 display_name: Qbot
-desc: 加载模块化人设，管理用户等级和私聊定时任务权限，生成 QQ 长图并恢复群聊场景。
+desc: 按会话切换内置或本地角色，管理用户等级和私聊定时任务权限，生成 QQ 长图并恢复群聊场景。
 author: Qwake0908
-version: "0.5.1"
+version: "0.6.0"
 astrbot_version: ">=4.30.5,<5"
 repo: https://github.com/Qwake0908/Qbot

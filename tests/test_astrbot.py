@@ -30,8 +30,10 @@ class AstrBotTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(data.is_relative_to(Path(tmp).resolve()))
             empty, event, changed, invalid = Mock(), Mock(), Mock(), Mock()
             req = ProviderRequest(prompt="Hello", system_prompt="Tools")
-            await plugin.inject_persona(empty, req)
-            self.assertEqual(req.system_prompt, "Tools")
+            initial = ProviderRequest(system_prompt="Tools")
+            await plugin.inject_persona(empty, initial)
+            self.assertTrue(initial.system_prompt.startswith("Tools"))
+            self.assertIn("Qbot", initial.system_prompt)
 
             (data / "active.toml").write_text(
                 'id = "demo"\nmodules = ["identity"]', encoding="utf-8"

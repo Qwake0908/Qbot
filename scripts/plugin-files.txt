@@ -10,3 +10,11 @@ qq_group_scene.py
 qq_replies.py
 reading_card.py
 reply_policy.py
+role_sessions.py
+role_tools.py
+roles/assistant/prompts/help.md
+roles/assistant/prompts/identity.md
+roles/assistant/prompts/news.md
+roles/assistant/prompts/schedule.md
+roles/assistant/prompts/style.md
+roles/assistant/role.toml

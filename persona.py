@@ -1,10 +1,10 @@
-"""Read an operator-selected Markdown profile from the plugin data directory."""
+"""Read one validated local or bundled role without merging its files."""
 
 import os
 import re
 import stat
 import tomllib
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -42,7 +42,14 @@ def _valid_name(value: object) -> bool:
 @dataclass(frozen=True)
 class Persona:
     prompt: str = field(repr=False)
-    qq_reply_policy: bool | None  # None indicates invalid settings.
+    qq_reply_policy: bool | None  # None indicates invalid legacy settings.
+    provider: str | None = None
+    model: str | None = None
+    enable: tuple[str, ...] | None = None
+    disable: tuple[str, ...] = ()
+    resources: tuple[str, ...] = ()
+    source: Path | None = field(default=None, repr=False)
+    role_id: str = ""
 
 
 def _qq_reply_policy(folder: int, role_id: str) -> bool | None:
@@ -93,3 +100,177 @@ def load_persona(root: Path) -> Persona | None:
                 parts.append(text)
             policy = _qq_reply_policy(folder, profile)
         return Persona("\n\n".join(parts), policy)
+
+
+_BUNDLED = Path(__file__).resolve().parent
+_RESOURCE = re.compile(
+    r"(?:[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}/){0,7}[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}\.(?:md|txt)"
+)
+_TOOL = re.compile(r"[a-zA-Z0-9_.:-]{1,128}")
+
+
+def _names(values, valid, *, maximum=128):
+    if (
+        not isinstance(values, list)
+        or len(values) > maximum
+        or not all(isinstance(v, str) and valid(v) for v in values)
+        or len(set(values)) != len(values)
+    ):
+        raise ValueError("Invalid list")
+    return tuple(values)
+
+
+def _options(raw: dict, keys: set[str]) -> dict:
+    fields = {
+        "features": {"qq_reply_policy"},
+        "model": {"provider", "model"},
+        "tools": {"enable", "disable"},
+    }
+    if raw.keys() - keys - fields.keys():
+        raise ValueError("Unexpected settings")
+    for section, allowed in fields.items():
+        table = raw.get(section, {})
+        if not isinstance(table, dict) or table.keys() - allowed:
+            raise ValueError("Invalid settings")
+        for key, value in table.items():
+            if section == "features" and not isinstance(value, bool):
+                raise ValueError("Expected boolean")
+            if section == "tools":
+                _names(value, _TOOL.fullmatch)
+            if section == "model" and not (
+                isinstance(value, str)
+                and 0 < len(value) <= 160
+                and value.isprintable()
+                and value.strip() == value
+            ):
+                raise ValueError("Invalid model setting")
+    return raw
+
+
+def read_config(folder: int) -> dict:
+    try:
+        raw = _read(folder, "config.toml", 16384)
+    except FileNotFoundError:
+        return {}
+    config = _options(tomllib.loads(raw.decode("utf-8-sig")), {"default_role"})
+    if not _valid_name(config.get("default_role", "assistant")):
+        raise ValueError("Invalid default role")
+    return config
+
+
+def read_card(folder: int, role_id: str) -> tuple[dict, dict[str, bytes]]:
+    raw = tomllib.loads(_read(folder, "role.toml", 16384).decode("utf-8-sig"))
+    card = _options(raw, {"id", "name", "modules", "resources"})
+    name = card.get("name", role_id)
+    if (
+        not _valid_name(role_id)
+        or card.get("id") != role_id
+        or not (
+            isinstance(name, str)
+            and name.isprintable()
+            and name.strip()
+            and len(name) <= 64
+        )
+    ):
+        raise ValueError("Invalid role")
+    modules = _names(card.get("modules"), _valid_name, maximum=_MAX_MODULES)
+    if not modules:
+        raise ValueError("Missing prompts")
+    _names(card.get("resources", []), _RESOURCE.fullmatch)
+    prompts = {}
+    with _directory("prompts", folder) as directory:
+        remaining = _MAX_PROFILE_BYTES
+        for module in modules:
+            filename = module + ".md"
+            data = _read(directory, filename, remaining)
+            remaining -= len(data)
+            if not data.decode("utf-8-sig").strip():
+                raise ValueError("Empty prompt")
+            prompts["prompts/" + filename] = data
+    return card, prompts
+
+
+def read_resource(folder: int, path: str) -> bytes:
+    if not isinstance(path, str) or not _RESOURCE.fullmatch(path):
+        raise ValueError("Invalid resource path")
+    *parts, filename = path.split("/")
+    with ExitStack() as stack:
+        for name in ("resources", *parts):
+            folder = stack.enter_context(_directory(name, folder))
+        data = _read(folder, filename, 64 * 1024)
+        data.decode("utf-8-sig")
+        return data
+
+
+def resource_text(role: Persona, path: str) -> str:
+    if role.source is None or path not in role.resources:
+        raise ValueError("Unknown resource")
+    with (
+        _directory(role.source) as root,
+        _directory("roles", root) as roles,
+        _directory(role.role_id, roles) as folder,
+    ):
+        return read_resource(folder, path).decode("utf-8-sig")
+
+
+def _load_card(root: Path, base: int, role_id: str, config: dict) -> Persona | None:
+    # Only an absent role can fall through. A broken local card must never
+    # take prompt modules, permissions or assets from a different source.
+    with ExitStack() as stack:
+        try:
+            roles = stack.enter_context(_directory("roles", base))
+            folder = stack.enter_context(_directory(role_id, roles))
+        except FileNotFoundError:
+            return None
+        card, prompts = read_card(folder, role_id)
+
+    def settings(section):
+        return config.get(section, {}) | card.get(section, {})
+
+    tools = settings("tools")
+    model = settings("model")
+    return Persona(
+        prompt="\n\n".join(
+            data.decode("utf-8-sig").strip() for data in prompts.values()
+        ),
+        qq_reply_policy=settings("features").get(
+            "qq_reply_policy", role_id == "assistant"
+        ),
+        provider=model.get("provider"),
+        model=model.get("model"),
+        enable=tuple(tools["enable"]) if "enable" in tools else None,
+        disable=tuple(tools.get("disable", ())),
+        resources=tuple(card.get("resources", ())),
+        source=root,
+        role_id=role_id,
+    )
+
+
+def resolve_role(
+    data_dir: Path, selected: str | None = None, *, bundled: Path = _BUNDLED
+) -> Persona:
+    local = data_dir / "library"
+    if selected is not None and not _valid_name(selected):
+        raise ValueError("Invalid role ID")
+    with ExitStack() as stack:
+        try:
+            folder = stack.enter_context(_directory(local))
+        except FileNotFoundError:
+            # Sites upgrading from 0.5 can keep their active.toml unchanged.
+            if selected is None:
+                legacy = load_persona(data_dir)
+                if legacy is not None:
+                    return legacy
+            config = {}
+            role_id = selected or "assistant"
+        else:
+            config = read_config(folder)
+            role_id = selected or config.get("default_role", "assistant")
+            role = _load_card(local, folder, role_id, config)
+            if role is not None:
+                return role
+    with _directory(bundled) as folder:
+        role = _load_card(bundled, folder, role_id, config)
+    if role is None:
+        raise ValueError("Unknown role")
+    return role

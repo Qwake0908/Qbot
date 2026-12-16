@@ -6,16 +6,18 @@ from weakref import WeakKeyDictionary
 from astrbot.api import AstrBotConfig, FunctionTool, ToolSet
 from astrbot.api.event import AstrMessageEvent, MessageEventResult, filter
 from astrbot.api.platform import MessageType
-from astrbot.api.provider import ProviderRequest
+from astrbot.api.provider import Provider, ProviderRequest
 from astrbot.api.star import Context, Star, StarTools
 
 from .permission_commands import handle_command
 from .permissions import Permissions
-from .persona import Persona, load_persona
+from .persona import Persona, resolve_role
 from .private_tasks import PrivateTaskTool
 from .qq_group_scene import QQGroupScenes
 from .qq_replies import PLATFORMS, QQReplies
 from .reply_policy import GUIDE
+from .role_sessions import RoleSessions
+from .role_tools import role_tools
 
 
 class QbotPlugin(Star):
@@ -23,6 +25,7 @@ class QbotPlugin(Star):
         super().__init__(context)
         self.config = config if config is not None else {}
         self.permissions = Permissions(self.config)
+        self.roles = RoleSessions(self, self.permissions)
         self._personas: WeakKeyDictionary[AstrMessageEvent, Persona | None] = (
             WeakKeyDictionary()
         )
@@ -81,6 +84,34 @@ class QbotPlugin(Star):
         """群聊 @ 一位成员或私聊指定 UID，移除高级用户。"""
         return await self._permission_reply(event, "移除高级用户")
 
+    def _check_provider(self, role: Persona) -> None:
+        if role.provider and not isinstance(
+            self.context.get_provider_by_id(role.provider), Provider
+        ):
+            raise ValueError("Unavailable role provider")
+
+    @filter.command("切换角色")
+    async def switch_role(self, event: AstrMessageEvent) -> MessageEventResult:
+        """切换当前会话的角色，使用“默认”恢复默认角色。"""
+        event.should_call_llm(True)
+        parts = event.get_message_str().split()
+        text = "用法：/切换角色 角色标识，或 /切换角色 默认"
+
+        async def validate(role_id: str | None) -> None:
+            role = await asyncio.to_thread(resolve_role, self.data_dir, role_id)
+            self._check_provider(role)
+
+        if len(parts) == 2:
+            try:
+                role_id = None if parts[1] == "默认" else parts[1]
+                text = await self.roles.switch(event, role_id, validate)
+            except (OSError, ValueError, RecursionError):
+                text = "角色不可用，请检查角色标识和配置。"
+            except Exception as exc:
+                self.logger.error("Qbot 角色切换失败（%s）。", type(exc).__name__)
+                text = "无法确认角色切换结果，请检查插件存储。"
+        return event.plain_result(text).use_t2i(False).use_markdown(False)
+
     @filter.on_llm_request()
     async def guard_private_tasks(
         self, event: AstrMessageEvent, req: ProviderRequest
@@ -110,10 +141,14 @@ class QbotPlugin(Star):
         if event in self._personas:
             return self._personas[event]
         try:
-            role = await asyncio.to_thread(load_persona, self.data_dir)
+            selected = await self.roles.selected(event)
+            role = await asyncio.to_thread(resolve_role, self.data_dir, selected)
         except (OSError, ValueError, RecursionError):
             # Parsing exceptions can contain private paths or source lines.
             self.logger.warning("Qbot 人设读取失败，本次请求保留原有提示词。")
+            role = None
+        except Exception as exc:
+            self.logger.error("Qbot 会话角色读取失败（%s）。", type(exc).__name__)
             role = None
         if role is not None and role.qq_reply_policy is None:
             self.logger.warning(
@@ -125,7 +160,7 @@ class QbotPlugin(Star):
         role = await self._persona(event)
         return role is not None and role.qq_reply_policy is True
 
-    @filter.on_llm_request()
+    @filter.on_llm_request(priority=-100)
     async def inject_persona(
         self, event: AstrMessageEvent, req: ProviderRequest
     ) -> None:
@@ -135,6 +170,9 @@ class QbotPlugin(Star):
             return
 
         current = req.system_prompt or ""
+        if role.provider or role.model:
+            req.model = role.model
+        req.func_tool = role_tools(req.func_tool, role)
         block = f"<qbot_persona>\n{role.prompt}\n</qbot_persona>"
         if block not in current:
             req.system_prompt = f"{current}\n\n{block}" if current else block
@@ -150,7 +188,17 @@ class QbotPlugin(Star):
 
     @filter.on_waiting_llm_request()
     async def prepare_qq_reply(self, event: AstrMessageEvent) -> None:
-        """Wait for a complete reply before choosing text or an image."""
+        """Select the provider before AstrBot builds the model request."""
+        role = await self._persona(event)
+        if role and role.provider:
+            try:
+                self._check_provider(role)
+            except Exception:
+                event.stop_event()
+                self.logger.error("Qbot 当前角色指定的模型提供商不可用。")
+                return
+            event.set_extra("selected_provider", role.provider)
+            event.set_extra("selected_model", None)
         await self._prepare_qq_reply(event)
 
     @filter.on_llm_request()

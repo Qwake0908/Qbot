@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 
 @unittest.skipUnless(importlib.util.find_spec("astrbot"), "Requires AstrBot")
@@ -23,6 +23,7 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
         from astrbot.api.star import Context
 
         self.plugin = self.entry.QbotPlugin(Mock(spec=Context))
+        self.plugin.get_kv_data = AsyncMock(return_value=None)
         self.plugin.data_dir = Path(tmp)
         self.select_role("assistant")
 
@@ -169,15 +170,16 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("secret", str(self.plugin.logger.warning.call_args))
         self.assertNotIn(str(settings), str(self.plugin.logger.warning.call_args))
 
-    async def test_no_active_role_does_not_apply_assistant_defaults(self):
+    async def test_no_active_role_uses_bundled_assistant(self):
         from astrbot.api.provider import ProviderRequest
 
         (self.plugin.data_dir / "active.toml").unlink()
         event = self.event("qq_official")
         req = ProviderRequest(system_prompt="Original")
         await self.plugin.guide_qq_reply(event, req)
-        self.assertEqual(req.system_prompt, "Original")
-        self.assertIs(event.get_extra("enable_streaming"), True)
+        self.assertIn("Original", req.system_prompt)
+        self.assertIn(self.entry.GUIDE, req.system_prompt)
+        self.assertIs(event.get_extra("enable_streaming"), False)
 
     async def test_text_boundary_and_mixed_chain(self):
         from PIL import Image as Pillow
