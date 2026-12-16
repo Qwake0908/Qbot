@@ -73,6 +73,13 @@ def _scopes(event: AstrMessageEvent, role: Persona) -> dict[str, str]:
     return scopes
 
 
+def state_tools(event: AstrMessageEvent, role: Persona) -> tuple[str, ...]:
+    """Check configured access without reading or creating a save file."""
+    if not _scopes(event, role):
+        return ()
+    return (READ, SAVE) if role.allows_tool(SAVE) else (READ,)
+
+
 @dataclass(frozen=True, repr=False)
 class Binding:
     request: RoleRequest

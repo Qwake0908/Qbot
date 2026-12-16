@@ -88,6 +88,7 @@ class RoleVisibilityTest(unittest.IsolatedAsyncioTestCase):
         handler = {
             "角色列表": self.plugin.list_roles,
             "当前角色": self.plugin.current_role,
+            "状态": self.plugin.show_status,
             "切换角色": self.plugin.switch_role,
         }[text.split()[0]]
         result = await handler(self.event(text, **chat))
@@ -218,6 +219,17 @@ class RoleVisibilityTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(event.is_stopped())
         self.plugin.context.get_config.assert_not_called()
         self.plugin.context.persona_manager.get_persona_v3_by_id.assert_not_called()
+
+    async def test_status_does_not_reveal_a_revoked_or_cross_chat_role(self):
+        self.plugin.context.get_using_provider_async = AsyncMock(return_value=None)
+        await self.command("切换角色 museum")
+        self.assertIn("museum", await self.command("状态"))
+        self.assertNotIn("museum", await self.command("状态", group="group"))
+        self.access.write_text(ACCESS.replace("demo:vip", "demo:other"))
+        status = await self.command("状态")
+        self.assertIn("assistant", status)
+        self.assertNotIn("museum", status)
+        self.assertNotIn("Sample prompt", status)
 
     async def test_allowlist_and_live_revocation(self):
         roles = await self.command("角色列表")

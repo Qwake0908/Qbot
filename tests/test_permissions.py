@@ -48,7 +48,10 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         }
         self.assertEqual(
             set(self.commands),
-            {"权限", "高级用户列表", "添加高级用户", "移除高级用户", "切换角色", "角色列表", "当前角色", "codex", "effort", "model"},
+            {
+                "帮助", "状态", "权限", "高级用户列表", "添加高级用户", "移除高级用户",
+                "切换角色", "角色列表", "当前角色", "codex", "effort", "model",
+            },
         )
 
     def event(self, text, *, sender=ADMIN, platform="demo", group=""):
@@ -122,13 +125,199 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         event.role = "admin"
         return event
 
-    async def invoke(self, event, *, bypass_filter=False):
-        handler = self.commands[event.get_message_str().split()[0]]
+    async def invoke(self, event, *, bypass_filter=False, command=None):
+        handler = self.commands[command or event.get_message_str().split()[0]]
         if not bypass_filter:
             self.assertTrue(all(f.filter(event, {}) for f in handler.event_filters))
         result = await getattr(self.plugin, handler.handler_name)(event)
         self.assertTrue(event.call_llm)
         return result.chain[0].text
+
+    async def test_help_tracks_current_permissions_and_chat_scope(self):
+        common = {"/权限", "/帮助", "/状态", "/当前角色", "/角色列表", "/sid"}
+        settings = {"/model", "/effort"}
+        switch = {"/切换角色"}
+        management = {"/高级用户列表", "/添加高级用户", "/移除高级用户", "/provider"}
+        restricted = settings | switch | management | {"/codex"}
+        self.assertEqual(self.commands["帮助"].handler_name, "show_help")
+
+        async def check(event, allowed):
+            reply = await self.invoke(event, command="帮助")
+            self.assertLessEqual(len(reply), 200)
+            for name in common | allowed:
+                self.assertIn(name, reply)
+            for name in restricted - allowed:
+                self.assertNotIn(name, reply)
+            if "/codex" in allowed:
+                self.assertIn("/codex 帮助", reply)
+
+        private = self.event("帮助", sender=USER)
+        group = self.event("帮助", sender=USER, group=GROUP)
+        await check(private, set())
+        await check(group, set())
+        await self.invoke(self.event("添加高级用户 " + USER))
+        await check(private, settings | switch)
+        await check(group, settings)
+        await check(self.event("帮助", sender=USER, platform="other"), set())
+        await self.invoke(self.event("移除高级用户 " + USER))
+        await check(private, set())
+        await check(group, set())
+
+        await check(self.event("帮助"), restricted)
+        for webhook in (False, True):
+            for name in ("帮助", "qhelp"):
+                event = await self.qq_group(name, [], webhook=webhook)
+                await check(event, management | settings | switch)
+
+        for field in ("get_sender_id", "get_platform_id", "get_session_id"):
+            event = self.event("帮助")
+            with patch.object(event, field, return_value=""):
+                reply = await self.invoke(event)
+                self.assertTrue(reply.strip())
+                self.assertLessEqual(len(reply), 200)
+                for name in restricted:
+                    self.assertNotIn(name, reply)
+
+    def status_setup(self):
+        from astrbot.core.provider import func_tool_manager
+
+        self.plugin.data_dir = self.path.parent
+        self.plugin.get_kv_data = AsyncMock(return_value=None)
+        self.plugin.put_kv_data = AsyncMock()
+        ctx = self.plugin.context
+        self.provider = Mock(spec=self.entry.Provider)
+        self.provider.provider_config = {
+            "provider_source_id": "magpie",
+            "custom_extra_body": {"web_search_options": {}},
+        }
+        self.provider.get_model.return_value = "minimax-cn/DeepSeek-Flash"
+        ctx.get_using_provider_async.return_value = self.provider
+        ctx.get_config.return_value = {
+            "provider_ltm_settings": {"group_message_history_enable": True}
+        }
+        ctx.get_all_stars.return_value = []
+        manager = func_tool_manager.FunctionToolManager()
+        ctx.get_llm_tool_manager.return_value = manager
+        self.enterContext(patch.object(func_tool_manager, "legacy_setting", AsyncMock(return_value={})))
+        settings = self.enterContext(patch.object(func_tool_manager, "sp"))
+        settings.get_async = AsyncMock(
+            side_effect=lambda scope, origin, key, default:
+            {"permission": "admin"} if key.endswith("/audit") else {}
+        )
+        for name in ("mcp__zhihu__hot_list", "audit", "disabled"):
+            manager.func_list.append(self.entry.FunctionTool(
+                name=name, description="private description", parameters={},
+                active=name != "disabled", handler=AsyncMock(),
+            ))
+        return manager
+
+    async def test_status_permissions_tools_and_qq_adapters(self):
+        manager = self.status_setup()
+        private = await self.invoke(self.event("状态", sender=USER))
+        for expected in (
+            "assistant", "DeepSeek-Flash", "high", "联网搜索", "知乎热榜", "不可新建"
+        ):
+            self.assertIn(expected, private)
+        for hidden in ("群历史", "disabled", "audit", "private description", USER):
+            self.assertNotIn(hidden, private)
+        self.assertLessEqual(len(private), 200)
+        for webhook in (False, True):
+            group = await self.qq_group("qstatus", [], webhook=webhook)
+            reply = await self.invoke(group, command="状态")
+            for expected in ("群历史检索", "audit", "定时任务"):
+                self.assertIn(expected, reply)
+            self.assertNotIn("不可新建", reply)
+        for tool in manager.func_list:
+            tool.handler.assert_not_called()
+        self.plugin.put_kv_data.assert_not_awaited()
+        self.provider.text_chat.assert_not_called()
+
+    async def test_status_role_overrides_effort_and_filters_without_opening_saves(self):
+        self.status_setup()
+        self.plugin._persona = AsyncMock(return_value=self.entry.Persona(
+            "Private prompt", False, role_id="museum", display_name="讲解员",
+            model="minimax-cn/DeepSeek-Flash", provider="pinned",
+            resources=("private.md",), role_state=True,
+            disable=("qbot_save_state", "mcp__zhihu__hot_list", "future_task"),
+        ))
+        self.plugin.get_kv_data.return_value = "xhigh"
+        self.provider.get_model.return_value = "codex/gpt-6.2-sol"
+        self.plugin.context.get_provider_by_id.return_value = self.provider
+        reply = await self.invoke(self.event("状态", sender=USER))
+        for expected in ("讲解员", "DeepSeek-Flash", "high", "角色资料", "读取存档"):
+            self.assertIn(expected, reply)
+        for hidden in (
+            "知乎", "Private", "private.md", "定时任务", "保存存档", "xhigh", "gpt"
+        ):
+            self.assertNotIn(hidden, reply)
+        self.assertFalse((self.plugin.data_dir / "role-state.sqlite3").exists())
+        self.plugin.context.get_using_provider_async.assert_not_called()
+        self.plugin.context.get_provider_by_id.assert_called_once_with("pinned")
+        self.plugin.put_kv_data.assert_not_awaited()
+
+    async def test_status_unavailable_or_unsupported_model_and_revocation(self):
+        self.status_setup()
+        self.provider.provider_config = {"modalities": ["text"]}
+        reply = await self.invoke(self.event("状态"))
+        self.assertIn("DeepSeek-Flash", reply)
+        self.assertNotIn("high", reply)
+        self.assertIn("可用工具 无", reply)
+        lookup = self.plugin.context.get_using_provider_async
+        lookup.side_effect = ValueError("private config")
+        failed = await self.invoke(self.event("状态"))
+        self.assertIn("模型 不可用", failed)
+        self.assertNotIn("private config", failed)
+        revoked = self.event("状态")
+
+        async def revoke(umo):
+            revoked.role = "member"
+            return self.provider
+
+        lookup.side_effect = revoke
+        self.assertIn("权限已变化", await self.invoke(revoked))
+        self.assertIn("无法核验", await self.invoke(self.event("状态", sender="")))
+        self.plugin.put_kv_data.assert_not_awaited()
+
+    async def test_status_respects_native_selections_and_reports_inspection_errors(self):
+        self.status_setup()
+        ctx = self.plugin.context
+        ctx.get_config.return_value = {
+            "agent": {"config": {"persona": {"persona_id": "demo"}}},
+            "provider_settings": {"proactive_capability": {"add_cron_tools": False}},
+        }
+        ctx.persona_manager = Mock()
+        ctx.persona_manager.get_persona_v3_by_id.return_value = {
+            "tools": [{"kind": "tool", "source": "astrbot", "items": ["audit"]}]
+        }
+        reply = await self.invoke(self.event("状态", group=GROUP))
+        self.assertIn("audit", reply)
+        for hidden in ("群历史", "定时任务", "知乎"):
+            self.assertNotIn(hidden, reply)
+        ctx.get_llm_tool_manager.side_effect = ValueError("private config")
+        failed = await self.invoke(self.event("状态"))
+        self.assertIn("暂无法核验", failed)
+        self.assertIn("DeepSeek-Flash", failed)
+        self.assertNotIn("private config", failed)
+
+    async def test_status_pages_are_bounded(self):
+        manager = self.status_setup()
+        for n in range(8):
+            manager.func_list.append(self.entry.FunctionTool(
+                name=f"test_tool_{n}_" + "x" * 48, description="sample", parameters={}
+            ))
+        pages = []
+        for page in range(1, 10):
+            text = await self.invoke(self.event(f"状态 {page}"))
+            self.assertLessEqual(len(text), 200)
+            pages.append(text)
+            if "下一页" not in text:
+                break
+        self.assertGreater(len(pages), 1)
+        for n in range(8):
+            self.assertEqual("".join(pages).count(f"test_tool_{n}_"), 1)
+        for arg in ("0", "-3", "2 x", "1" * 500):
+            self.assertIn("用法", await self.invoke(self.event("状态 " + arg)))
+        self.assertIn("共", await self.invoke(self.event("状态 99")))
 
     async def test_qq_group_chat_settings_use_qbot_permissions(self):
         self.plugin._persona = AsyncMock(return_value=None)
@@ -448,18 +637,20 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         await respond.initialize(context)
         scheduler = PipelineScheduler(context)
         scheduler.stages = [process, respond]
-        handler = self.commands["权限"]
-        event = self.event("权限")
-        event.set_extra("activated_handlers", [handler])
-        event.send = AsyncMock()
         metadata = SimpleNamespace(plugin_id="demo", name="demo", display_name="Qbot")
-        with (
-            patch.dict(star_map, {self.entry.__name__: metadata}),
-            patch.object(handler, "handler", self.plugin.show_permissions),
-        ):
-            await scheduler._process_stages(event)
-        event.send.assert_awaited_once()
-        self.assertIn("管理员", event.send.await_args.args[0].get_plain_text())
+        self.status_setup()
+        for name, expected in (("权限", "管理员"), ("帮助", "/状态"), ("状态", "知乎热榜")):
+            handler = self.commands[name]
+            event = self.event(name)
+            event.set_extra("activated_handlers", [handler])
+            event.send = AsyncMock()
+            with (
+                patch.dict(star_map, {self.entry.__name__: metadata}),
+                patch.object(handler, "handler", getattr(self.plugin, handler.handler_name)),
+            ):
+                await scheduler._process_stages(event)
+            event.send.assert_awaited_once()
+            self.assertIn(expected, event.send.await_args.args[0].get_plain_text())
         process.agent_sub_stage.process.assert_not_called()
 
     async def test_newer_config_is_not_overwritten(self):

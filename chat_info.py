@@ -1,0 +1,229 @@
+"""Read-only command help and current session capabilities."""
+
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING
+
+from astrbot.api.agents import AgentContextWrapper, AstrAgentContext
+from astrbot.api.event import AstrMessageEvent
+from astrbot.api.platform import MessageType
+
+from .chat_effort import ChatModel
+from .permissions import Action, Permissions, Role
+from .persona import Persona, role_label
+from .reply_policy import TEXT_LIMIT
+from .state_tools import READ, SAVE, state_tools
+
+if TYPE_CHECKING:
+    from .main import QbotPlugin
+
+
+def help_text(event: AstrMessageEvent, permissions: Permissions) -> str:
+    rank = permissions.role(event)
+    if rank is None:
+        return "无法核验当前账号的身份。"
+    group = event.get_message_type() == MessageType.GROUP_MESSAGE
+    lines = [
+        f"Qbot · {rank.value} · {'群聊' if group else '私聊'}",
+        "/帮助 查看指令  /状态 查看当前配置",
+        "/权限 我的等级  /sid 会话信息",
+        "/角色列表 [页码]  /当前角色",
+    ]
+    if permissions.can_switch_role(event):
+        lines.append("/切换角色 标识或默认")
+    if permissions.can_adjust_chat(event):
+        lines.extend(["/model [序号] 选择模型", "/effort [档位] 调整思考等级"])
+    if rank.allows(Action.CONFIGURE_BOT):
+        lines.append("/provider [序号] 选择提供商")
+    if rank.allows(Action.MANAGE_ADVANCED_USERS):
+        target = "@成员" if group else "UID"
+        lines.extend([
+            "/高级用户列表 [页码]",
+            f"/添加高级用户 {target}  /移除高级用户 {target}",
+        ])
+    if permissions.can_develop(event):
+        lines.append("/codex 帮助 查看开发指令")
+    return "\n".join(lines)
+
+
+_LABELS = {
+    "mcp__zhihu__global_search": "知乎全网搜索",
+    "mcp__zhihu__hot_list": "知乎热榜",
+    "mcp__zhihu__zhihu_search": "知乎站内搜索",
+    "mcp__zhihu__zhida": "知乎直答",
+    "future_task": "定时任务",
+    "get_group_message_history": "群历史检索",
+    "send_message_to_user": "发送消息",
+    "astr_kb_search": "知识库检索",
+    "qbot_read_resource": "角色资料",
+    READ: "读取存档",
+    SAVE: "保存存档",
+}
+
+
+def _selected(tool, selection: list | None) -> bool:
+    if selection is None or tool.name in selection:
+        return True
+    # AstrBot also stores qualified selections grouped by MCP server or plugin.
+    ref = tool.resource_ref
+    return any(
+        isinstance(item, dict)
+        and item.get("kind") == "tool"
+        and item.get("source") == ref.source
+        and item.get("source_id") == ref.source_id
+        and "items" in item
+        and (item["items"] is None or ref.name in item["items"])
+        for item in selection
+    )
+
+
+async def _registered(
+    plugin: QbotPlugin, event: AstrMessageEvent, role: Persona | None, config: dict
+) -> list[str]:
+    context = plugin.context
+    selection = None
+    # Qbot's blank Skill profiles cannot override the native tool list.
+    if not plugin.config.get("skill_profiles"):
+        persona = config.get("agent", {}).get("config", {}).get("persona", {})
+        if persona_id := persona.get("persona_id"):
+            profile = context.persona_manager.get_persona_v3_by_id(persona_id)
+            if profile:
+                selection = profile.get("tools")
+    owners = {p.module_path: p for p in context.get_all_stars() if p.module_path}
+    caller = AgentContextWrapper(context=AstrAgentContext(context=context, event=event))
+    names = []
+    for tool in context.get_llm_tool_manager().get_full_tool_set().tools:
+        if not tool.active or (role and not role.allows_tool(tool.name)):
+            continue
+        owner = owners.get(tool.handler_module_path)
+        if owner and not owner.activated:
+            continue
+        if (
+            owner and not owner.reserved
+            and event.plugins_name is not None
+            and owner.name not in event.plugins_name
+        ):
+            continue
+        if _selected(tool, selection) and await tool.check_permission(caller) is None:
+            names.append(tool.name)
+    return sorted(names)
+
+
+async def _tools(
+    plugin: QbotPlugin,
+    event: AstrMessageEvent,
+    role: Persona | None,
+    model: ChatModel,
+    rank: Role,
+    config: dict,
+) -> list[str]:
+    provider = model.provider.provider_config
+    modalities = provider.get("modalities")
+    if isinstance(modalities, list) and modalities and "tool_use" not in modalities:
+        return []
+    settings = config.get("provider_settings", {})
+    group = event.get_message_type() == MessageType.GROUP_MESSAGE
+    names = []
+    if settings.get("proactive_capability", {}).get("add_cron_tools", True):
+        names.append("future_task")
+    if event.platform_meta.support_proactive_message:
+        names.append("send_message_to_user")
+    if group and config.get("provider_ltm_settings", {}).get("group_message_history_enable"):
+        names.append("get_group_message_history")
+    if config.get("kb_agentic_mode"):
+        names.append("astr_kb_search")
+    if settings.get("web_search"):
+        source = settings.get("websearch_provider", "tavily")
+        names.append("web_search_" + ("baidu" if source == "baidu_ai_search" else source))
+    if role:
+        if role.resources:
+            names.append("qbot_read_resource")
+        names.extend(state_tools(event, role))
+        names = [name for name in names if role.allows_tool(name)]
+
+    labels = []
+    for name in names:
+        if (
+            name == "future_task"
+            and not group
+            and not rank.allows(Action.CREATE_PRIVATE_TASK)
+        ):
+            labels.append("定时任务（不可新建）")
+        elif name.startswith("web_search_"):
+            labels.append("网页搜索")
+        else:
+            labels.append(_LABELS[name])
+    try:
+        registered = await _registered(plugin, event, role, config)
+    except Exception as exc:
+        plugin.logger.warning("Qbot 工具权限查询失败（%s）。", type(exc).__name__)
+        labels.append("扩展工具暂无法核验")
+    else:
+        for name in registered:
+            if re.fullmatch(r"[\w.:-]{1,128}", name):
+                labels.append(_LABELS.get(name, name))
+    return list(dict.fromkeys(labels))
+
+
+def _page(lines: list[str], tools: list[str], page: int) -> str:
+    pages = ["\n".join(lines) + "\n可用工具 "]
+    for label in tools or ["无"]:
+        # Reserve space for the next-page command and a separator.
+        if len(pages[-1]) + len(label) + 1 > TEXT_LIMIT - 20:
+            pages.append("可用工具 ")
+        if not pages[-1].endswith(" "):
+            pages[-1] += "、"
+        pages[-1] += label
+    if not 1 <= page <= len(pages):
+        return f"状态共 {len(pages)} 页。"
+    text = pages[page - 1]
+    if page < len(pages):
+        text += f"\n下一页 /状态 {page + 1}"
+    return text
+
+
+async def status_text(event: AstrMessageEvent, plugin: QbotPlugin) -> str:
+    args = event.get_message_str().split()[1:]
+    if args and (len(args) != 1 or not re.fullmatch(r"[1-9][0-9]{0,4}", args[0])):
+        return "用法 /状态 [页码]"
+    permissions = plugin.permissions
+    rank = permissions.role(event)
+    if rank is None:
+        return "无法核验当前账号的身份。"
+    origin = event.unified_msg_origin
+    sender = event.get_sender_id()
+    audience = permissions.audience(event)
+    role = await plugin._persona(event)
+    label = role_label(role) if role else "不可用"
+    lines = ["角色 " + (label if len(label) <= 68 else label[:67] + "…")]
+    try:
+        config = plugin.context.get_config(umo=origin)
+        enabled = config.get("provider_settings", {}).get("enable", True)
+        model = await plugin.effort.current(event, role) if enabled else None
+    except Exception as exc:
+        plugin.logger.warning("Qbot 模型查询失败（%s）。", type(exc).__name__)
+        model = None
+    tools = []
+    if model:
+        level = await plugin.effort.level(event, model)
+        name = model.name.rsplit("/", 1)[-1]
+        if not name or not name.isprintable():
+            name = "未知"
+        if len(name) > 50:
+            name = name[:49] + "…"
+        lines.extend([f"模型 {name}", f"思考等级 {level or '由模型决定'}"])
+        extra = model.provider.provider_config.get("custom_extra_body") or {}
+        if isinstance(extra.get("web_search_options"), dict):
+            lines.append("模型联网搜索 已开启")
+        tools = await _tools(plugin, event, role, model, rank, config)
+    else:
+        lines.extend(["模型 不可用", "思考等级 暂无法确认"])
+    if (
+        origin != event.unified_msg_origin
+        or sender != event.get_sender_id()
+        or rank != permissions.role(event)
+        or audience != permissions.audience(event)
+    ):
+        return "会话或权限已变化，请重新查询。"
+    return _page(lines, tools, int(args[0]) if args else 1)

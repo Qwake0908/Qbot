@@ -1,6 +1,7 @@
 """Per-session reasoning levels for Magpie chat models."""
 
 import hashlib
+from dataclasses import dataclass
 
 from astrbot.api.event import AstrMessageEvent
 from astrbot.api.platform import MessageType
@@ -43,6 +44,18 @@ def _effective(value: object, levels: tuple[str, ...]) -> str:
     return value if isinstance(value, str) and value in levels else DEFAULT
 
 
+@dataclass(frozen=True)
+class ChatModel:
+    provider: Provider
+    name: str
+
+    @property
+    def levels(self) -> tuple[str, ...]:
+        if self.provider.provider_config.get("provider_source_id") != "magpie":
+            return ()
+        return _MODELS.get(self.name, ())
+
+
 class ChatEffort:
     def __init__(self, star: Star, permissions: Permissions) -> None:
         self.star = star
@@ -50,7 +63,7 @@ class ChatEffort:
 
     async def _model(
         self, event: AstrMessageEvent, model: str | None, provider_id: str | None = None
-    ) -> str | None:
+    ) -> ChatModel | None:
         context = self.star.context
         selected = provider_id or event.get_extra("selected_provider")
         if selected:
@@ -59,22 +72,40 @@ class ChatEffort:
             provider = await context.get_using_provider_async(umo=event.unified_msg_origin)
         if not isinstance(provider, Provider):
             return None
-        if provider.provider_config.get("provider_source_id") != "magpie":
-            return None
         name = model or provider.get_model()
-        return name if name in _MODELS else None
+        return ChatModel(provider, name) if name else None
+
+    async def current(
+        self, event: AstrMessageEvent, role: Persona | None
+    ) -> ChatModel | None:
+        if role and (role.provider or role.model):
+            return await self._model(event, role.model, role.provider)
+        return await self._model(event, event.get_extra("selected_model"))
+
+    async def level(self, event: AstrMessageEvent, model: ChatModel) -> str | None:
+        return await self._read_level(_key(event), model)
+
+    async def _read_level(self, key: str | None, model: ChatModel) -> str | None:
+        if not key or not model.levels:
+            return None
+        try:
+            saved = await self.star.get_kv_data(key, None)
+        except Exception as exc:
+            self.star.logger.warning(
+                "Qbot 读取思考等级失败，使用默认值（%s）。", type(exc).__name__
+            )
+            saved = None
+        return _effective(saved, model.levels)
 
     async def command(self, event: AstrMessageEvent, role: Persona | None) -> str:
         key = _key(event)
         if not key:
             return "无法核验当前会话，未修改思考等级。"
         args = event.get_message_str().split()[1:]
-        model = await self._model(
-            event, role.model if role else None, role.provider if role else None
-        )
-        if not model:
+        model = await self.current(event, role)
+        if not model or not model.levels:
             return "当前模型暂不支持 /effort。"
-        levels = _MODELS[model]
+        levels = model.levels
         options = " / ".join(levels)
         if not args:
             saved = await self.star.get_kv_data(key, None)
@@ -85,7 +116,7 @@ class ChatEffort:
             elif saved in _LEVELS and saved != level:
                 detail = f"（当前模型不支持已保存的 {saved}，使用默认值）"
             return (
-                f"{model} 当前思考等级为 {level}{detail}。\n"
+                f"{model.name} 当前思考等级为 {level}{detail}。\n"
                 f"可选 {options}。\n/effort 档位 设置，/effort default 恢复默认。"
             )
         choice = args[0].lower()
@@ -104,14 +135,6 @@ class ChatEffort:
         if not key:
             return
         model = await self._model(event, req.model)
-        if not model:
-            return
-        try:
-            saved = await self.star.get_kv_data(key, None)
-        except Exception as exc:
-            self.star.logger.warning(
-                "Qbot 读取思考等级失败，使用默认值（%s）。", type(exc).__name__
-            )
-            saved = None
-        # Provider instances are shared. Only this request receives the suffix.
-        req.model = f"{model}:{_effective(saved, _MODELS[model])}"
+        if model and (level := await self._read_level(key, model)):
+            # Provider instances are shared. Only this request receives the suffix.
+            req.model = f"{model.name}:{level}"

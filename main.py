@@ -10,6 +10,7 @@ from astrbot.api.provider import Provider, ProviderRequest
 from astrbot.api.star import Context, Star, StarTools
 
 from .chat_effort import ChatEffort
+from .chat_info import help_text, status_text
 from .chat_models import handle_model
 from .codex_commands import handle_codex
 from .permission_commands import handle_command
@@ -122,6 +123,25 @@ class QbotPlugin(Star):
             await self.effort.apply(event, req)
         except Exception as exc:
             self.logger.warning("Qbot 未应用思考等级（%s）。", type(exc).__name__)
+
+    @filter.command("帮助", alias={"qhelp"})
+    async def show_help(self, event: AstrMessageEvent) -> MessageEventResult:
+        """按当前用户权限和会话类型列出可用指令。"""
+        event.should_call_llm(True)
+        text = help_text(event, self.permissions)
+        return event.plain_result(text).use_t2i(False).use_markdown(False)
+
+    @filter.command("状态", alias={"qstatus"})
+    async def show_status(self, event: AstrMessageEvent) -> MessageEventResult:
+        """查询本会话的角色、模型、思考等级和工具。"""
+        event.should_call_llm(True)
+        try:
+            async with asyncio.timeout(5):
+                text = await status_text(event, self)
+        except Exception as exc:
+            self.logger.warning("Qbot 状态查询失败（%s）。", type(exc).__name__)
+            text = "暂时无法读取当前会话状态，请稍后重试。"
+        return event.plain_result(text).use_t2i(False).use_markdown(False)
 
     @filter.command("权限")
     async def show_permissions(self, event: AstrMessageEvent) -> MessageEventResult:
