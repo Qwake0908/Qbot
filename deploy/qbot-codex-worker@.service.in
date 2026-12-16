@@ -1,0 +1,40 @@
+[Unit]
+Description=Qbot isolated Codex job
+
+[Service]
+Type=exec
+DynamicUser=yes
+RootDirectory=/opt/qbot-codex/root
+MountAPIVFS=yes
+BindReadOnlyPaths=/usr @CLI@ /opt/qbot-codex/scripts/codex_worker.py:/worker.py /run/qbot-codex:/gateway
+TemporaryFileSystem=/work:rw,nodev,nosuid,size=192M,mode=1777 /tmp:rw,nodev,nosuid,size=64M,mode=1777
+WorkingDirectory=/work
+ExecStart=/usr/bin/python3 -IB /worker.py
+StandardInput=socket
+StandardOutput=null
+StandardError=journal
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectSystem=strict
+ReadWritePaths=/work /tmp
+ProtectHome=yes
+ProtectClock=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+Environment=CLI_ROOT=@CLI@
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+RuntimeMaxSec=750
+TimeoutStopSec=5
+MemoryMax=1200M
+CPUQuota=180%
+TasksMax=128
+LimitCORE=0
+KillMode=control-group

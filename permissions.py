@@ -103,6 +103,28 @@ class Permissions:
             )
         return Audience(platform)
 
+    def can_develop(self, event: AstrMessageEvent) -> bool:
+        """Accept only direct, human QQ messages with verified admin privileges."""
+        try:
+            if (
+                not isinstance(event, AstrMessageEvent)
+                or event.get_platform_name()
+                not in ("qq_official", "qq_official_webhook")
+                or getattr(event, "source", None) is not None
+                or event.event_kind != "message"
+                or event.get_extra("_api_key_allow_admin_role") is not None
+                # AstrBot can default an unknown message type to a private session.
+                or event.message_obj.type is not MessageType.FRIEND_MESSAGE
+                or event.session.message_type is not MessageType.FRIEND_MESSAGE
+                or event.get_group_id()
+                or event.get_session_id() != event.get_sender_id()
+            ):
+                return False
+            role = self.role(event)
+            return role is not None and role.allows(Action.DEVELOP_QBOT)
+        except Exception:
+            return False
+
     def can_switch_role(self, event: AstrMessageEvent) -> bool:
         """Only a human administrator can change a shared group role."""
         if getattr(event, "source", None) is not None or event.event_kind != "message":

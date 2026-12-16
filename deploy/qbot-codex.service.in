@@ -1,0 +1,39 @@
+[Unit]
+Description=Qbot development broker
+Requires=qbot-codex-worker.socket
+After=qbot-codex-worker.socket
+
+[Service]
+User=@USER@
+Type=exec
+ExecStart=/usr/bin/python3 -IB /opt/qbot-codex/scripts/codex_broker.py --repo @REPO@ --state /var/lib/qbot-codex --worker /run/qbot-codex-worker.sock --command @DATA@/codex.sock --relay /run/qbot-codex/relay.sock --model @MODEL@ --port @PORT@
+LoadCredential=gateway:/etc/qbot-codex/gateway
+StateDirectory=qbot-codex
+StateDirectoryMode=0700
+RuntimeDirectory=qbot-codex
+RuntimeDirectoryMode=0711
+UMask=0077
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindPaths=@REPO@
+ReadWritePaths=@REPO@ @DATA@
+ReadOnlyPaths=@REPO@/.git
+InaccessiblePaths=-/run/docker.sock -/run/containerd -/run/dbus -/run/systemd/private -/run/user
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictNamespaces=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+MemoryMax=384M
+TasksMax=32
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -9,6 +9,7 @@ from astrbot.api.platform import MessageType
 from astrbot.api.provider import Provider, ProviderRequest
 from astrbot.api.star import Context, Star, StarTools
 
+from .codex_commands import handle_codex
 from .permission_commands import handle_command
 from .permissions import Permissions
 from .persona import Persona, resolve_role, role_label, visible_roles
@@ -60,6 +61,18 @@ class QbotPlugin(Star):
         except Exception as exc:
             self.logger.error("Qbot 权限指令处理失败（%s）。", type(exc).__name__)
             text = "权限操作失败，请检查插件配置并重新查询名单。"
+        return event.plain_result(text).use_t2i(False).use_markdown(False)
+
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @filter.command("codex")
+    async def codex_command(self, event: AstrMessageEvent) -> MessageEventResult:
+        """QQ 管理员私聊管理 Qbot 开发任务。"""
+        event.should_call_llm(True)
+        try:
+            text = await handle_codex(event, self.permissions, self.data_dir)
+        except Exception as exc:
+            self.logger.error("Qbot 开发服务请求异常（%s）。", type(exc).__name__)
+            text = "开发请求未确认，请先用 /codex 状态 查询。"
         return event.plain_result(text).use_t2i(False).use_markdown(False)
 
     @filter.command("权限")

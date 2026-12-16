@@ -1,0 +1,10 @@
+[Unit]
+Description=Qbot per-task worker socket
+
+[Socket]
+ListenStream=/run/qbot-codex-worker.sock
+Accept=yes
+SocketMode=0600
+SocketUser=@USER@
+MaxConnections=2
+RemoveOnStop=yes
