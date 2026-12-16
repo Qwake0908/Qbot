@@ -153,13 +153,15 @@ class RoleSessionTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_switch_through_plugin_filters_tools_per_request(self):
         from astrbot.api import ToolSet
+        from astrbot.api.agents import AgentContextWrapper, AstrAgentContext
         from astrbot.api.provider import Provider, ProviderRequest
+        from astrbot.api.star import Context
         from astrbot.core.astr_agent_runtime.tools.cron_tools import FutureTaskTool
         from astrbot.core.astr_agent_runtime.tools.message_tools import (
             SendMessageToUserTool,
         )
 
-        context = Mock()
+        context = Mock(spec=Context)
         context.get_provider_by_id.return_value = Mock(spec=Provider)
         plugin = self.main.QbotPlugin(context, self.config)
         plugin.data_dir = self.data
@@ -197,8 +199,13 @@ class RoleSessionTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsNone(req.func_tool.get_tool("send_message_to_user"))
         reader = req.func_tool.get_tool("qbot_read_resource")
-        self.assertEqual(await reader.call(None, path="map.md"), "East wing")
-        self.assertIn("error", await reader.call(None, path="../role.toml"))
+        ctx = AgentContextWrapper(context=AstrAgentContext(context, event))
+        foreign = AgentContextWrapper(
+            context=AstrAgentContext(context, self.event("member"))
+        )
+        self.assertEqual(await reader.call(ctx, path="map.md"), "East wing")
+        self.assertIn("error", await reader.call(ctx, path="../role.toml"))
+        self.assertIn("error", await reader.call(foreign, path="map.md"))
         self.assertIsNotNone(tools.get_tool("send_message_to_user"))
         self.assertIsNone(tools.get_tool("qbot_read_resource"))
         other = ProviderRequest(func_tool=tools)
@@ -210,6 +217,7 @@ class RoleSessionTest(unittest.IsolatedAsyncioTestCase):
         reset.message_str = "切换角色 默认"
         self.assertIn("恢复", (await plugin.switch_role(reset)).chain[0].text)
         self.assertIsNone(await plugin.roles.selected(self.event()))
+        self.assertIn("error", await reader.call(ctx, path="map.md"))
         context.get_provider_by_id.return_value = None
         self.assertIn("不可用", (await plugin.switch_role(self.event())).chain[0].text)
         self.assertIsNone(await plugin.roles.selected(self.event()))

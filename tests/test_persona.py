@@ -31,6 +31,7 @@ class ProfileTest(unittest.TestCase):
 
     def test_per_role_defaults_and_overrides(self):
         settings = self.role / "settings.toml"
+        self.assertIs(load_persona(self.root).role_state, False)
         self.assertIs(load_persona(self.root).qq_reply_policy, False)
         settings.write_text("qq_reply_policy = true")
         self.assertIs(load_persona(self.root).qq_reply_policy, True)
@@ -87,7 +88,10 @@ class ProfileTest(unittest.TestCase):
         self.identity.unlink()
         with self.assertRaises(FileNotFoundError):
             load_persona(self.root)
-        for raw in (b"   ", b"\xff", b"text\x00", b"x" * 65536):
+        payload = b"x" * (1024 * 1024 - self.style.stat().st_size)
+        self.identity.write_bytes(payload)
+        self.assertEqual(load_persona(self.root).prompt, "Brief\n\n" + payload.decode())
+        for raw in (b"   ", b"\xff", b"text\x00", payload + b"x"):
             with self.subTest(size=len(raw)), self.assertRaises(ValueError):
                 self.identity.write_bytes(raw)
                 load_persona(self.root)

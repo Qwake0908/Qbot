@@ -50,6 +50,64 @@ class CardTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.load("assistant")
 
+    def test_role_state_inherits_per_field_and_requires_boolean(self):
+        self.assertFalse(self.load().role_state)
+        local = self.add_role(
+            self.library, "guide", "Guide", "[features]\nrole_state=false"
+        )
+        config = self.library / "config.toml"
+        config.write_text("[features]\nrole_state=true\nqq_reply_policy=true")
+        self.assertTrue(self.load().role_state)
+        self.assertFalse(self.load("guide").role_state)
+        self.assertTrue(self.load("guide").qq_reply_policy)
+        config.write_text("[features]\nrole_state=1")
+        with self.assertRaises(ValueError):
+            self.load()
+        config.unlink()
+        card = local / "role.toml"
+        card.write_text('id="guide"\nmodules=["intro"]\n[features]\nrole_state=true')
+        self.assertTrue(self.load("guide").role_state)
+        card.write_text('id="guide"\nmodules=["intro"]\n[features]\nrole_state="true"')
+        with self.assertRaises(ValueError):
+            self.load("guide")
+
+    def test_tool_disable_takes_priority_over_enable(self):
+        self.assertTrue(self.load().allows_tool("lookup"))
+        self.add_role(
+            self.library,
+            "guide",
+            "Guide",
+            '[tools]\nenable=["lookup","blocked"]\ndisable=["blocked"]',
+        )
+        role = self.load("guide")
+        self.assertTrue(role.allows_tool("lookup"))
+        self.assertFalse(role.allows_tool("blocked"))
+        self.assertFalse(role.allows_tool("other"))
+        (self.library / "config.toml").write_text("[tools]\nenable=[]")
+        self.assertFalse(self.load().allows_tool("lookup"))
+
+    def test_card_and_individual_resources_have_independent_byte_limits(self):
+        folder = self.add_role(self.library, "guide", "介绍")
+        (folder / "role.toml").write_text(
+            'id="guide"\nmodules=["intro","notes"]\nresources=["map.txt"]'
+        )
+        notes = folder / "prompts/notes.md"
+        notes.write_bytes(b"x" * (1024 * 1024 - len("介绍".encode())))
+        (folder / "resources").mkdir()
+        resource = folder / "resources/map.txt"
+        resource.write_text("📚" * (1024 * 1024 // 4))
+        role = self.load("guide")
+        self.assertEqual(role.prompt, "介绍\n\n" + notes.read_text())
+        self.assertEqual(resource_text(role, "map.txt"), resource.read_text())
+        with resource.open("ab") as stream:
+            stream.write(b"x")
+        with self.assertRaises(ValueError):
+            resource_text(role, "map.txt")
+        with notes.open("ab") as stream:
+            stream.write(b"x")
+        with self.assertRaises(ValueError):
+            self.load("guide")
+
     def test_missing_or_broken_local_module_never_mixes_with_public(self):
         local = self.add_role(self.library, "assistant", "Local")
         self.assertEqual(self.load().prompt, "Local")

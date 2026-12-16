@@ -12,7 +12,9 @@ reading_card.py
 reply_policy.py
 role_access.py
 role_sessions.py
+role_store.py
 role_tools.py
+state_tools.py
 roles/assistant/prompts/help.md
 roles/assistant/prompts/identity.md
 roles/assistant/prompts/news.md

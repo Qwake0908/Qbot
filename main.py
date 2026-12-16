@@ -1,7 +1,7 @@
 """Qbot's public AstrBot entry point."""
 
 import asyncio
-from weakref import WeakKeyDictionary
+from weakref import WeakKeyDictionary, ref
 
 from astrbot.api import AstrBotConfig, FunctionTool, ToolSet
 from astrbot.api.event import AstrMessageEvent, MessageEventResult, filter
@@ -17,7 +17,8 @@ from .qq_group_scene import QQGroupScenes
 from .qq_replies import PLATFORMS, QQReplies
 from .reply_policy import GUIDE
 from .role_sessions import RoleSessions
-from .role_tools import role_tools
+from .role_tools import RoleRequest, role_tools
+from .state_tools import attach_state, clear_saved_data
 
 
 class QbotPlugin(Star):
@@ -217,17 +218,33 @@ class QbotPlugin(Star):
         self, event: AstrMessageEvent, req: ProviderRequest
     ) -> None:
         """Apply the deployment's role without replacing framework instructions."""
+        clear_saved_data(req)
+        previous = getattr(req, "_qbot_prompt", "")
+        if previous:
+            req.system_prompt = (req.system_prompt or "").replace(previous, "", 1)
+            req._qbot_prompt = ""
         role = await self._persona(event)
         if not role:
             return
 
-        current = req.system_prompt or ""
+        request = RoleRequest(ref(event), role, self.roles, self.data_dir)
         if role.provider or role.model:
             req.model = role.model
-        req.func_tool = role_tools(req.func_tool, role)
+        req.func_tool = role_tools(req.func_tool, request)
         block = f"<qbot_persona>\n{role.prompt}\n</qbot_persona>"
+        try:
+            guide = await attach_state(req, request)
+        except Exception as exc:
+            self.logger.warning(
+                "Qbot 角色存档加载失败（%s），本次不提供存档工具。", type(exc).__name__
+            )
+            guide = "角色存档暂不可用，不要声称已读取或保存。"
+        if guide:
+            block += "\n\n" + guide
+        current = req.system_prompt or ""
         if block not in current:
-            req.system_prompt = f"{current}\n\n{block}" if current else block
+            req._qbot_prompt = ("\n\n" if current else "") + block
+            req.system_prompt = current + req._qbot_prompt
 
     async def _prepare_qq_reply(self, event: AstrMessageEvent) -> bool:
         if event.get_platform_name() not in PLATFORMS:

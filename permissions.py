@@ -67,7 +67,11 @@ class Permissions:
         for value in (platform, sender, event.get_session_id()):
             if not isinstance(value, str) or not value or value.strip() != value:
                 return None
-        if allow_admin is True and event.is_admin() is True:
+        if (
+            allow_admin is True
+            and event.is_admin() is True
+            and event.get_extra("_api_key_allow_admin_role") is not False
+        ):
             return Role.ADMIN
         if sender in self.members(platform):
             return Role.ADVANCED

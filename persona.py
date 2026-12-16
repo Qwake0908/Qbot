@@ -16,7 +16,7 @@ else:
     from role_access import Audience, Rule, parse_access
     from role_access import valid_name as _valid_name
 
-_MAX_PROFILE_BYTES = 64 * 1024
+_MAX_CONTENT_BYTES = 1024 * 1024
 _MAX_MODULES = 16
 
 
@@ -54,6 +54,10 @@ class Persona:
     source: Path | None = field(default=None, repr=False)
     role_id: str = ""
     display_name: str = ""
+    role_state: bool = False
+
+    def allows_tool(self, name: str) -> bool:
+        return (self.enable is None or name in self.enable) and name not in self.disable
 
 
 def _qq_reply_policy(folder: int, role_id: str) -> bool | None:
@@ -93,7 +97,7 @@ def load_persona(root: Path) -> Persona | None:
             raise ValueError("Invalid profile manifest")
 
         parts = []
-        remaining = _MAX_PROFILE_BYTES
+        remaining = _MAX_CONTENT_BYTES
         with _directory(profile, data_dir) as folder:
             for name in modules:
                 content = _read(folder, f"{name}.md", remaining)
@@ -126,7 +130,7 @@ def _names(values, valid, *, maximum=128):
 
 def _options(raw: dict, keys: set[str]) -> dict:
     fields = {
-        "features": {"qq_reply_policy"},
+        "features": {"qq_reply_policy", "role_state"},
         "model": {"provider", "model"},
         "tools": {"enable", "disable"},
     }
@@ -183,7 +187,7 @@ def read_card(folder: int, role_id: str) -> tuple[dict, dict[str, bytes]]:
     _names(card.get("resources", []), _RESOURCE.fullmatch)
     prompts = {}
     with _directory("prompts", folder) as directory:
-        remaining = _MAX_PROFILE_BYTES
+        remaining = _MAX_CONTENT_BYTES
         for module in modules:
             filename = module + ".md"
             data = _read(directory, filename, remaining)
@@ -201,7 +205,7 @@ def read_resource(folder: int, path: str) -> bytes:
     with ExitStack() as stack:
         for name in ("resources", *parts):
             folder = stack.enter_context(_directory(name, folder))
-        data = _read(folder, filename, 64 * 1024)
+        data = _read(folder, filename, _MAX_CONTENT_BYTES)
         data.decode("utf-8-sig")
         return data
 
@@ -231,15 +235,15 @@ def _load_card(root: Path, base: int, role_id: str, config: dict) -> Persona | N
     def settings(section):
         return config.get(section, {}) | card.get(section, {})
 
+    features = settings("features")
     tools = settings("tools")
     model = settings("model")
     return Persona(
         prompt="\n\n".join(
             data.decode("utf-8-sig").strip() for data in prompts.values()
         ),
-        qq_reply_policy=settings("features").get(
-            "qq_reply_policy", role_id == "assistant"
-        ),
+        qq_reply_policy=features.get("qq_reply_policy", role_id == "assistant"),
+        role_state=features.get("role_state", False),
         provider=model.get("provider"),
         model=model.get("model"),
         enable=tuple(tools["enable"]) if "enable" in tools else None,
