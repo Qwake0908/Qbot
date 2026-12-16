@@ -28,9 +28,9 @@ class AstrBotTest(unittest.IsolatedAsyncioTestCase):
             await plugin.initialize()
             data = plugin.data_dir
             self.assertTrue(data.is_relative_to(Path(tmp).resolve()))
-            event = Mock()
+            empty, event, changed, invalid = Mock(), Mock(), Mock(), Mock()
             req = ProviderRequest(prompt="Hello", system_prompt="Tools")
-            await plugin.inject_persona(event, req)
+            await plugin.inject_persona(empty, req)
             self.assertEqual(req.system_prompt, "Tools")
 
             (data / "active.toml").write_text(
@@ -49,18 +49,19 @@ class AstrBotTest(unittest.IsolatedAsyncioTestCase):
 
             module.write_text("Curator", encoding="utf-8")
             next_req = ProviderRequest()
-            await plugin.inject_persona(event, next_req)
+            await plugin.inject_persona(changed, next_req)
             self.assertIn("Curator", next_req.system_prompt)
             self.assertNotIn("Museum guide", next_req.system_prompt)
 
             module.unlink()
             plugin.logger = Mock()
             failed = ProviderRequest(system_prompt="Retain")
-            await plugin.inject_persona(event, failed)
+            await plugin.inject_persona(invalid, failed)
             self.assertEqual(failed.system_prompt, "Retain")
             plugin.logger.warning.assert_called_once()
             self.assertNotIn(str(data), str(plugin.logger.warning.call_args))
-            self.assertEqual(event.mock_calls, [])
+            for message in (empty, event, changed, invalid):
+                self.assertEqual(message.mock_calls, [])
 
     async def test_qq_group_restore(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(

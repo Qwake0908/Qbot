@@ -1,6 +1,7 @@
 """Qbot's public AstrBot entry point."""
 
 import asyncio
+from weakref import WeakKeyDictionary
 
 from astrbot.api import AstrBotConfig, FunctionTool, ToolSet
 from astrbot.api.event import AstrMessageEvent, MessageEventResult, filter
@@ -10,7 +11,7 @@ from astrbot.api.star import Context, Star, StarTools
 
 from .permission_commands import handle_command
 from .permissions import Permissions
-from .persona import load_persona
+from .persona import Persona, load_persona
 from .private_tasks import PrivateTaskTool
 from .qq_group_scene import QQGroupScenes
 from .qq_replies import PLATFORMS, QQReplies
@@ -22,6 +23,9 @@ class QbotPlugin(Star):
         super().__init__(context)
         self.config = config if config is not None else {}
         self.permissions = Permissions(self.config)
+        self._personas: WeakKeyDictionary[AstrMessageEvent, Persona | None] = (
+            WeakKeyDictionary()
+        )
         self.qq_replies = QQReplies(context)
         self.scenes = QQGroupScenes(self, self.config.get("excluded_qq_groups", []))
 
@@ -101,39 +105,60 @@ class QbotPlugin(Star):
             event.stop_event()
             self.logger.error("Qbot 私聊任务权限检查初始化失败，已停止本次请求。")
 
-    @filter.on_llm_request()
-    async def inject_persona(
-        self, event: AstrMessageEvent, req: ProviderRequest
-    ) -> None:
-        """Apply the deployment's role without replacing framework instructions."""
+    async def _persona(self, event: AstrMessageEvent) -> Persona | None:
+        # Keep the same role across all hooks without putting private text in event extras.
+        if event in self._personas:
+            return self._personas[event]
         try:
             role = await asyncio.to_thread(load_persona, self.data_dir)
         except (OSError, ValueError, RecursionError):
             # Parsing exceptions can contain private paths or source lines.
             self.logger.warning("Qbot 人设读取失败，本次请求保留原有提示词。")
-            return
+            role = None
+        if role is not None and role.qq_reply_policy is None:
+            self.logger.warning(
+                "Qbot 角色的 settings.toml 无效或不可读，本次关闭 QQ 回复限制和长图。"
+            )
+        return self._personas.setdefault(event, role)
+
+    async def _policy_enabled(self, event: AstrMessageEvent) -> bool:
+        role = await self._persona(event)
+        return role is not None and role.qq_reply_policy is True
+
+    @filter.on_llm_request()
+    async def inject_persona(
+        self, event: AstrMessageEvent, req: ProviderRequest
+    ) -> None:
+        """Apply the deployment's role without replacing framework instructions."""
+        role = await self._persona(event)
         if not role:
             return
 
         current = req.system_prompt or ""
-        block = f"<qbot_persona>\n{role}\n</qbot_persona>"
+        block = f"<qbot_persona>\n{role.prompt}\n</qbot_persona>"
         if block not in current:
             req.system_prompt = f"{current}\n\n{block}" if current else block
+
+    async def _prepare_qq_reply(self, event: AstrMessageEvent) -> bool:
+        if event.get_platform_name() not in PLATFORMS:
+            return False
+        if not await self._policy_enabled(event):
+            return False
+        event.set_extra("enable_streaming", False)
+        event.set_extra("enable_reasoning", False)
+        return True
 
     @filter.on_waiting_llm_request()
     async def prepare_qq_reply(self, event: AstrMessageEvent) -> None:
         """Wait for a complete reply before choosing text or an image."""
-        if event.get_platform_name() in PLATFORMS:
-            event.set_extra("enable_streaming", False)
-            event.set_extra("enable_reasoning", False)
+        await self._prepare_qq_reply(event)
 
     @filter.on_llm_request()
     async def guide_qq_reply(
         self, event: AstrMessageEvent, req: ProviderRequest
     ) -> None:
-        if event.get_platform_name() not in PLATFORMS:
+        if not await self._prepare_qq_reply(event):
             return
-        await self.prepare_qq_reply(event)
         current = req.system_prompt or ""
         if GUIDE not in current:
             req.system_prompt = f"{current}\n\n{GUIDE}" if current else GUIDE
@@ -141,7 +166,7 @@ class QbotPlugin(Star):
     @filter.on_decorating_result(priority=-100)
     async def format_qq_reply(self, event: AstrMessageEvent) -> None:
         """Keep ordinary QQ replies short and render long Markdown locally."""
-        if event.get_platform_name() in PLATFORMS:
+        if event.get_platform_name() in PLATFORMS and await self._policy_enabled(event):
             await self.qq_replies.decorate(event)
 
     @filter.on_using_llm_tool(priority=-100)
@@ -149,5 +174,9 @@ class QbotPlugin(Star):
         self, event: AstrMessageEvent, tool: FunctionTool, tool_args: dict | None
     ) -> None:
         """Cover native scheduled and proactive messages before delivery."""
-        if tool.name == "send_message_to_user" and tool_args:
+        if (
+            tool.name == "send_message_to_user"
+            and tool_args
+            and await self._policy_enabled(event)
+        ):
             await self.qq_replies.format_tool(event, tool_args)

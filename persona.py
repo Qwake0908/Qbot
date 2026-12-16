@@ -5,6 +5,7 @@ import re
 import stat
 import tomllib
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 
 _NAME = re.compile(r"[a-z][a-z0-9_-]{0,63}")
@@ -38,7 +39,29 @@ def _valid_name(value: object) -> bool:
     return isinstance(value, str) and _NAME.fullmatch(value) is not None
 
 
-def load_persona(root: Path) -> str | None:
+@dataclass(frozen=True)
+class Persona:
+    prompt: str = field(repr=False)
+    qq_reply_policy: bool | None  # None indicates invalid settings.
+
+
+def _qq_reply_policy(folder: int, role_id: str) -> bool | None:
+    default = role_id == "assistant"
+    try:
+        raw = _read(folder, "settings.toml", 4096)
+        settings = tomllib.loads(raw.decode("utf-8-sig"))
+    except FileNotFoundError:
+        return default
+    except (OSError, ValueError, RecursionError):
+        return None
+
+    enabled = settings.get("qq_reply_policy", default)
+    if settings.keys() - {"qq_reply_policy"} or not isinstance(enabled, bool):
+        return None
+    return enabled
+
+
+def load_persona(root: Path) -> Persona | None:
     """Return one complete role, or None when no profile has been selected."""
     with _directory(root) as data_dir:
         try:
@@ -68,4 +91,5 @@ def load_persona(root: Path) -> str | None:
                 if not text:
                     raise ValueError("Empty profile module")
                 parts.append(text)
-        return "\n\n".join(parts)
+            policy = _qq_reply_policy(folder, profile)
+        return Persona("\n\n".join(parts), policy)

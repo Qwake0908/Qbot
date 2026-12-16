@@ -23,6 +23,17 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
         from astrbot.api.star import Context
 
         self.plugin = self.entry.QbotPlugin(Mock(spec=Context))
+        self.plugin.data_dir = Path(tmp)
+        self.select_role("assistant")
+
+    def select_role(self, name):
+        folder = self.plugin.data_dir / name
+        folder.mkdir(exist_ok=True)
+        (folder / "identity.md").write_text(f"Demo {name}")
+        (self.plugin.data_dir / "active.toml").write_text(
+            f'id = "{name}"\nmodules = ["identity"]'
+        )
+        return folder / "settings.toml"
 
     def event(self, platform, *chain):
         from astrbot.api.event import MessageEventResult, ResultContentType
@@ -74,6 +85,99 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
                 await self.plugin.guide_qq_reply(event, req)
                 self.assertEqual(req.system_prompt, first)
                 self.assertEqual(req.prompt, "question")
+
+    async def test_policy_off_leaves_replies_and_tool_messages_alone(self):
+        from astrbot.api.message_components import Plain
+        from astrbot.api.provider import ProviderRequest
+        from astrbot.core.astr_agent_runtime.tools.message_tools import (
+            SendMessageToUserTool,
+        )
+
+        for name in ("museum", "assistant"):
+            settings = self.select_role(name)
+            if name == "assistant":
+                settings.write_text("qq_reply_policy = false")
+            for platform in ("qq_official", "qq_official_webhook"):
+                with self.subTest(role=name, platform=platform):
+                    text = "文" * 201
+                    event = self.event(platform, Plain(text))
+                    req = ProviderRequest(system_prompt="Tools")
+                    await self.plugin.prepare_qq_reply(event)
+                    await self.plugin.inject_persona(event, req)
+                    await self.plugin.guide_qq_reply(event, req)
+                    self.assertEqual(
+                        req.system_prompt,
+                        f"Tools\n\n<qbot_persona>\nDemo {name}\n</qbot_persona>",
+                    )
+                    self.assertIs(event.get_extra("enable_streaming"), True)
+                    self.assertIs(event.get_extra("enable_reasoning"), True)
+                    original = event.get_result().use_t2i_
+                    await self.plugin.format_qq_reply(event)
+                    self.assertIs(event.get_result().use_t2i_, original)
+                    (reply,) = event.get_result().chain
+                    self.assertEqual(reply.text, text)
+                    args = {"messages": [{"type": "plain", "text": text}]}
+                    await self.plugin.format_qq_tool(
+                        event, SendMessageToUserTool(), args
+                    )
+                    self.assertEqual(
+                        args, {"messages": [{"type": "plain", "text": text}]}
+                    )
+
+    async def test_switches_take_effect_on_next_event(self):
+        from astrbot.api.message_components import Image, Plain
+        from astrbot.api.provider import ProviderRequest
+
+        text = "文" * 201
+        first = self.event("qq_official", Plain(text))
+        await self.plugin.prepare_qq_reply(first)
+        settings = self.select_role("museum")
+        second = self.event("qq_official", Plain(text))
+        await self.plugin.prepare_qq_reply(second)
+        settings.write_text("qq_reply_policy = true")
+        third = self.event("qq_official", Plain(text))
+        for event, name, enabled in (
+            (first, "assistant", True),
+            (second, "museum", False),
+            (third, "museum", True),
+        ):
+            req = ProviderRequest()
+            await self.plugin.guide_qq_reply(event, req)
+            await self.plugin.inject_persona(event, req)
+            self.assertIn(f"Demo {name}", req.system_prompt)
+            self.assertEqual(self.entry.GUIDE in req.system_prompt, enabled)
+            self.assertIs(event.get_extra("enable_streaming"), not enabled)
+            await self.plugin.format_qq_reply(event)
+            self.assertIsInstance(
+                event.get_result().chain[0], Image if enabled else Plain
+            )
+
+    async def test_invalid_settings_do_not_suppress_role_or_expose_contents(self):
+        from astrbot.api.provider import ProviderRequest
+
+        self.plugin.logger = Mock()
+        settings = self.select_role("assistant")
+        settings.write_text('qq_reply_policy = "secret"')
+        event = self.event("qq_official")
+        req = ProviderRequest()
+        await self.plugin.prepare_qq_reply(event)
+        await self.plugin.guide_qq_reply(event, req)
+        await self.plugin.inject_persona(event, req)
+        self.assertIn("Demo assistant", req.system_prompt)
+        self.assertNotIn(self.entry.GUIDE, req.system_prompt)
+        self.plugin.logger.warning.assert_called_once()
+        self.assertNotIn("secret", str(self.plugin.logger.warning.call_args))
+        self.assertNotIn(str(settings), str(self.plugin.logger.warning.call_args))
+
+    async def test_no_active_role_does_not_apply_assistant_defaults(self):
+        from astrbot.api.provider import ProviderRequest
+
+        (self.plugin.data_dir / "active.toml").unlink()
+        event = self.event("qq_official")
+        req = ProviderRequest(system_prompt="Original")
+        await self.plugin.guide_qq_reply(event, req)
+        self.assertEqual(req.system_prompt, "Original")
+        self.assertIs(event.get_extra("enable_streaming"), True)
 
     async def test_text_boundary_and_mixed_chain(self):
         from PIL import Image as Pillow

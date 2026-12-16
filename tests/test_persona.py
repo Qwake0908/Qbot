@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from persona import load_persona
+from persona import Persona, load_persona
 
 
 class ProfileTest(unittest.TestCase):
@@ -23,11 +23,51 @@ class ProfileTest(unittest.TestCase):
 
     def test_selection_order_and_reload(self):
         (self.role / "draft.md").write_text("unused", encoding="utf-8")
-        self.assertEqual(load_persona(self.root), "Brief\n\nGuide")
+        self.assertEqual(load_persona(self.root).prompt, "Brief\n\nGuide")
         self.style.write_text("Calm", encoding="utf-8")
-        self.assertEqual(load_persona(self.root), "Calm\n\nGuide")
+        self.assertEqual(load_persona(self.root).prompt, "Calm\n\nGuide")
         self.manifest.unlink()
         self.assertIsNone(load_persona(self.root))
+
+    def test_per_role_defaults_and_overrides(self):
+        settings = self.role / "settings.toml"
+        self.assertIs(load_persona(self.root).qq_reply_policy, False)
+        settings.write_text("qq_reply_policy = true")
+        self.assertIs(load_persona(self.root).qq_reply_policy, True)
+
+        assistant = self.root / "assistant"
+        assistant.mkdir()
+        (assistant / "identity.md").write_text("Demo helper")
+        self.manifest.write_text('id = "assistant"\nmodules = ["identity"]')
+        self.assertIs(load_persona(self.root).qq_reply_policy, True)
+        settings = assistant / "settings.toml"
+        settings.write_text("qq_reply_policy = false")
+        self.assertIs(load_persona(self.root).qq_reply_policy, False)
+        settings.write_text("# defaults")
+        self.assertIs(load_persona(self.root).qq_reply_policy, True)
+
+    def test_bad_settings_keep_prompt_but_disable_policy(self):
+        settings = self.role / "settings.toml"
+        for raw in (
+            b'qq_reply_policy = "true"',
+            b"qq_reply_policy = 1",
+            b"unknown = true",
+            b"bad TOML",
+            b"\xff",
+            b" " * 4097,
+        ):
+            with self.subTest(raw=raw[:30]):
+                settings.write_bytes(raw)
+                self.assertEqual(
+                    load_persona(self.root), Persona("Brief\n\nGuide", None)
+                )
+
+        target = self.root / "other.toml"
+        target.write_text("qq_reply_policy = true")
+        for link in (settings.symlink_to, settings.hardlink_to):
+            settings.unlink()
+            link(target)
+            self.assertIsNone(load_persona(self.root).qq_reply_policy)
 
     def test_invalid_manifest(self):
         for bad in (
