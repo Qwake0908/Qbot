@@ -22,6 +22,7 @@ qbot/qq/mathtext.py
 qbot/qq/policy.py
 qbot/qq/replies.py
 qbot/qq/scenes.py
+qbot/qq/waiting.py
 qbot/roles/__init__.py
 qbot/roles/access.py
 qbot/roles/persona.py

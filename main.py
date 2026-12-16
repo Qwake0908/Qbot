@@ -20,6 +20,7 @@ from .qbot.permissions import Permissions
 from .qbot.qq.policy import GUIDE
 from .qbot.qq.replies import PLATFORMS, QQReplies
 from .qbot.qq.scenes import QQGroupScenes
+from .qbot.qq.waiting import QQWaiting
 from .qbot.roles.persona import Persona, resolve_role, role_label
 from .qbot.roles.sessions import RoleSessions
 from .qbot.roles.skills import select_skills
@@ -41,10 +42,12 @@ class QbotPlugin(Star):
         self._personas: WeakKeyDictionary[AstrMessageEvent, Persona | None] = (
             WeakKeyDictionary()
         )
+        self.qq_waiting = QQWaiting()
         self.qq_replies = QQReplies(context, self.config.get("qq_card_theme"))
         self.scenes = QQGroupScenes(self, self.config.get("excluded_qq_groups", []))
 
     async def terminate(self) -> None:
+        await self.qq_waiting.close()
         await self.qq_replies.renderer.close()
 
     async def initialize(self) -> None:
@@ -335,9 +338,21 @@ class QbotPlugin(Star):
         if GUIDE not in current:
             req.system_prompt = f"{current}\n\n{GUIDE}" if current else GUIDE
 
+    @filter.on_agent_begin()
+    async def start_qq_wait(self, event: AstrMessageEvent, run_context) -> None:
+        self.qq_waiting.begin(event)
+
+    @filter.on_agent_done()
+    async def finish_qq_wait(self, event: AstrMessageEvent, run_context, response) -> None:
+        await self.qq_waiting.finish(
+            event, run_context.run_end_reason, run_context.run_error
+        )
+
     @filter.on_decorating_result(priority=-100)
     async def format_qq_reply(self, event: AstrMessageEvent) -> None:
         """Keep ordinary QQ replies short and render long Markdown locally."""
+        if self.qq_waiting.decorate(event):
+            return
         if event.get_platform_name() in PLATFORMS and await self._policy_enabled(event):
             await self.qq_replies.decorate(event)
 

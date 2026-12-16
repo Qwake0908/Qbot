@@ -1,5 +1,6 @@
 """Exercise the public Qbot reply hooks without contacting QQ or a model."""
 
+import asyncio
 import base64
 import importlib
 import importlib.util
@@ -68,6 +69,80 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
                 )
             )
         return event
+
+    async def test_wait_once_per_qq_turn_and_keep_final_answer(self):
+        from astrbot.api.message_components import Plain
+
+        ctx = Mock(run_end_reason="completed", run_error=None)
+        for platform in ("qq_official", "qq_official_webhook"):
+            event = self.event(platform, Plain("正常回答"))
+            event.send = AsyncMock()
+            await self.plugin.prepare_qq_reply(event)
+            with patch(f"{self.entry.__package__}.qbot.qq.waiting.WAIT_SECONDS", 0):
+                await self.plugin.start_qq_wait(event, ctx)
+                await asyncio.wait_for(self.plugin.qq_waiting.pending[event], 1)
+                await self.plugin.start_qq_wait(event, ctx)
+                await self.plugin.finish_qq_wait(event, ctx, None)
+            event.send.assert_awaited_once()
+            self.assertIn("请稍候", event.send.await_args.args[0].chain[0].text)
+            await self.plugin.format_qq_reply(event)
+            self.assertEqual(event.get_result().chain[0].text, "正常回答")
+            self.assertFalse(self.plugin.qq_waiting.pending)
+
+    async def test_only_failed_qq_timeout_replaces_raw_error(self):
+        from astrbot.api.message_components import Plain
+
+        for reason, error, replace in (
+            ("error", "APITimeoutError: Request timed out.", True),
+            ("error", "504 Gateway Time-out", True),
+            ("cancelled", "TimeoutError", False),
+            ("completed", None, False),
+            ("error", "Invalid request", False),
+        ):
+            ctx = Mock(run_end_reason=reason, run_error=error)
+            event = self.event("qq_official_webhook", Plain("TimeoutError"))
+            event.send = AsyncMock()
+            await self.plugin.prepare_qq_reply(event)
+            await self.plugin.start_qq_wait(event, ctx)
+            await self.plugin.finish_qq_wait(event, ctx, None)
+            await self.plugin.format_qq_reply(event)
+            event.send.assert_not_awaited()
+            text = event.get_result().chain[0].text
+            if replace:
+                self.assertIn("超时", text)
+                self.assertNotIn("TimeoutError", text)
+            else:
+                self.assertEqual(text, "TimeoutError")
+
+    async def test_wait_excludes_streaming_background_and_other_platforms(self):
+        for platform, source, stream in (
+            ("qq_official", None, True),
+            ("qq_official", "cron", False),
+            ("qq_official_webhook", "background_task", False),
+            ("telegram", None, False),
+        ):
+            event = self.event(platform)
+            event.source = source
+            event.set_extra("enable_streaming", stream)
+            await self.plugin.start_qq_wait(event, Mock())
+            self.assertFalse(self.plugin.qq_waiting.pending)
+
+    async def test_concurrent_qq_waits_cancel_independently_and_on_unload(self):
+        ctx = Mock(run_end_reason="cancelled", run_error=None)
+        first, second = [self.event("qq_official_webhook") for _ in range(2)]
+        for event in (first, second):
+            event.send = AsyncMock()
+            await self.plugin.prepare_qq_reply(event)
+            await self.plugin.start_qq_wait(event, ctx)
+        tasks = self.plugin.qq_waiting.pending
+        one, two = tasks[first], tasks[second]
+        await self.plugin.finish_qq_wait(first, ctx, None)
+        self.assertTrue(one.cancelled())
+        self.assertFalse(two.done())
+        await self.plugin.terminate()
+        self.assertTrue(two.cancelled())
+        for event in (first, second):
+            event.send.assert_not_awaited()
 
     async def test_qq_waiting_and_request_guidance(self):
         from astrbot.api.provider import ProviderRequest

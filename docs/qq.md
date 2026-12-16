@@ -2,6 +2,12 @@
 
 适用于 AstrBot 的 QQ 官方 WebSocket 和 Webhook 适配器。默认助手开启长图，其他新角色默认关闭。在[角色卡](roles.md)的 `[features]` 中设置 `qq_reply_policy = true` 即可开启。关闭时沿用 AstrBot 的流式和推理展示设置，Qbot 不提示限长，也不将该角色的消息转图。
 
+## 等待与超时
+
+QQ 群聊或私聊使用非流式回复时，模型开始处理 30 秒后仍未结束，Qbot 会提示一次。重试和工具调用不会重复提示。正常结束、取消或插件卸载时会清理计时器。定时任务、主动消息和流式回复不发等待提示。最终因模型请求超时失败时，Qbot 将原始报错换成简短的重试建议。
+
+等待提示不改变请求时限。部署时可把 AstrBot 的 Magpie 来源 `timeout` 设为 300 秒，配套代理 `proxy_read_timeout` 设为 330 秒。AstrBot 4.30.5 的 `agent.config.model.request_max_retries` 设为 2 表示包含首轮在内最多尝试两次。重试或多轮工具调用会延长总耗时。
+
 ## 长回答如何显示
 
 在 AstrBot 的 Qbot 插件配置中选择「QQ 长图样式」。默认书卷（`paper`）使用暖色纸面和宋体，也可选青玉（`jade`）或夜航（`night`）。同一选择用于所有已开启长图的角色。
