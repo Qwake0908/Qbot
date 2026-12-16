@@ -3,7 +3,7 @@
     "description": "Qbot 高级用户",
     "type": "list",
     "default": [],
-    "hint": "每项填写 平台实例ID:发送者ID，可从私聊 /sid 获取。名单内用户和 AstrBot 管理员可在私聊创建定时任务。留空时仅管理员可创建。"
+    "hint": "每项填写 平台实例ID:发送者ID，可通过 /sid 获取。在同一平台实例的私聊和各群中，发送者 ID 相同的账号共享等级。管理员自动拥有高级用户权限，也可通过聊天指令增删名单。"
   },
   "excluded_qq_groups": {
     "description": "清理并排除的 QQ 群场景",

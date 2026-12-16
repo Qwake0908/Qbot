@@ -3,11 +3,13 @@
 import asyncio
 
 from astrbot.api import AstrBotConfig, ToolSet
-from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.event import AstrMessageEvent, MessageEventResult, filter
 from astrbot.api.platform import MessageType
 from astrbot.api.provider import ProviderRequest
 from astrbot.api.star import Context, Star, StarTools
 
+from .permission_commands import handle_command
+from .permissions import Permissions
 from .persona import load_persona
 from .private_tasks import PrivateTaskTool
 from .qq_group_scene import QQGroupScenes
@@ -17,6 +19,7 @@ class QbotPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig | None = None) -> None:
         super().__init__(context)
         self.config = config if config is not None else {}
+        self.permissions = Permissions(self.config)
         self.scenes = QQGroupScenes(self, self.config.get("excluded_qq_groups", []))
 
     async def initialize(self) -> None:
@@ -36,6 +39,41 @@ class QbotPlugin(Star):
         """Observe incoming groups without sending a reply or requesting a model."""
         await self.scenes.observe(event)
 
+    async def _permission_reply(
+        self, event: AstrMessageEvent, command: str
+    ) -> MessageEventResult:
+        # AstrBot 4.30.5 runs the default agent only when event.call_llm is false.
+        event.should_call_llm(True)
+        try:
+            text = await handle_command(event, self.permissions, command)
+        except Exception as exc:
+            self.logger.error("Qbot 权限指令处理失败（%s）。", type(exc).__name__)
+            text = "权限操作失败，请检查插件配置并重新查询名单。"
+        return event.plain_result(text).use_t2i(False).use_markdown(False)
+
+    @filter.command("权限")
+    async def show_permissions(self, event: AstrMessageEvent) -> MessageEventResult:
+        """查询自己的 Qbot 权限等级。"""
+        return await self._permission_reply(event, "权限")
+
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @filter.command("高级用户列表")
+    async def list_advanced_users(self, event: AstrMessageEvent) -> MessageEventResult:
+        """私聊查看当前平台的高级用户，可指定页码。"""
+        return await self._permission_reply(event, "高级用户列表")
+
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @filter.command("添加高级用户")
+    async def add_advanced_user(self, event: AstrMessageEvent) -> MessageEventResult:
+        """群聊 @ 一位成员或私聊指定 UID，添加高级用户。"""
+        return await self._permission_reply(event, "添加高级用户")
+
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @filter.command("移除高级用户")
+    async def remove_advanced_user(self, event: AstrMessageEvent) -> MessageEventResult:
+        """群聊 @ 一位成员或私聊指定 UID，移除高级用户。"""
+        return await self._permission_reply(event, "移除高级用户")
+
     @filter.on_llm_request()
     async def guard_private_tasks(
         self, event: AstrMessageEvent, req: ProviderRequest
@@ -52,7 +90,7 @@ class QbotPlugin(Star):
                 return
 
             scoped = ToolSet(tools=list(tools))
-            scoped.add_tool(PrivateTaskTool(native, self.config))
+            scoped.add_tool(PrivateTaskTool(native, self.permissions))
             req.func_tool = scoped
         except Exception:
             # AstrBot logs hook exceptions and otherwise continues with the old tools.

@@ -2,6 +2,8 @@ LICENSE
 _conf_schema.json
 main.py
 metadata.yaml
+permission_commands.py
+permissions.py
 persona.py
 private_tasks.py
 qq_group_scene.py

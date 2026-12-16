@@ -1,0 +1,113 @@
+"""Qbot access rules for one AstrBot platform instance across all its chats."""
+
+import asyncio
+from enum import Enum, auto
+
+from astrbot.api import AstrBotConfig
+from astrbot.api.event import AstrMessageEvent
+from astrbot.api.platform import MessageType
+
+
+class Action(Enum):
+    CREATE_PRIVATE_TASK = auto()
+    SWITCH_ROLE_CARD = auto()
+    MANAGE_ADVANCED_USERS = auto()
+    CONFIGURE_BOT = auto()
+    DEVELOP_QBOT = auto()
+
+
+class Role(Enum):
+    MEMBER = "普通用户"
+    ADVANCED = "高级用户"
+    ADMIN = "管理员"
+
+    def allows(self, action: Action) -> bool:
+        if self is Role.ADMIN:
+            return isinstance(action, Action)
+        return self is Role.ADVANCED and action in (
+            Action.CREATE_PRIVATE_TASK,
+            Action.SWITCH_ROLE_CARD,
+        )
+
+
+class Permissions:
+    def __init__(self, config: AstrBotConfig | dict) -> None:
+        self.config = config
+        self._lock = asyncio.Lock()
+        self._before_save: list | None = None
+
+    def _entries(self) -> list:
+        # AstrBot updates the dict before the atomic file replacement finishes.
+        if self._before_save is not None:
+            return self._before_save
+        value = self.config.get("advanced_users", [])
+        return value if isinstance(value, list) else []
+
+    def members(self, platform: str) -> list[str]:
+        users = set()
+        for item in self._entries():
+            if isinstance(item, str):
+                instance, sep, uid = item.strip().rpartition(":")
+                if sep and instance == platform and uid and uid.isprintable():
+                    users.add(uid)
+        return sorted(users)
+
+    def role(self, event: AstrMessageEvent, *, allow_admin: bool = True) -> Role | None:
+        if event.get_message_type() not in (
+            MessageType.FRIEND_MESSAGE,
+            MessageType.GROUP_MESSAGE,
+        ):
+            return None
+        # Programmatic wakeups can impersonate the session's sender.
+        if getattr(event, "source", None) in ("cron", "plugin", "background_task"):
+            return None
+        platform, sender = event.get_platform_id(), event.get_sender_id()
+        for value in (platform, sender, event.get_session_id()):
+            if not isinstance(value, str) or not value or value.strip() != value:
+                return None
+        if allow_admin is True and event.is_admin() is True:
+            return Role.ADMIN
+        if sender in self.members(platform):
+            return Role.ADVANCED
+        return Role.MEMBER
+
+    async def change(self, event: AstrMessageEvent, uid: str, *, add: bool) -> bool:
+        """Serialize edits. Return False only for a membership already as requested."""
+        async with self._lock:
+            role = self.role(event)
+            if role is None or not role.allows(Action.MANAGE_ADVANCED_USERS):
+                raise PermissionError
+            old = self.config.get("advanced_users")
+            if not isinstance(old, list) or not all(isinstance(x, str) for x in old):
+                raise ValueError("Invalid advanced_users configuration")
+            if not uid or ":" in uid or uid.strip() != uid or not uid.isprintable():
+                raise ValueError("Invalid user ID")
+            key = f"{event.get_platform_id()}:{uid}"
+            remaining = [item for item in old if item.strip() != key]
+            listed = len(remaining) != len(old)
+            if listed == add:
+                return False
+            new = [*old, key] if add else remaining
+            # Cancelling the handler cannot cancel AstrBot's background disk write.
+            save = asyncio.create_task(self._save(old, new))
+            try:
+                await asyncio.shield(save)
+            except asyncio.CancelledError:
+                await save
+                raise
+            return True
+
+    async def _save(self, old: list, new: list[str]) -> None:
+        if self.config.get("advanced_users") is not old:
+            raise RuntimeError("Concurrent configuration update")
+        self._before_save = old
+        try:
+            committed = await self.config.save_config_async({"advanced_users": new})
+            if not committed or self.config.get("advanced_users") is not new:
+                raise RuntimeError("Concurrent configuration update")
+        except Exception:
+            if self.config.get("advanced_users") is new:
+                self.config["advanced_users"] = old
+            raise
+        finally:
+            self._before_save = None
