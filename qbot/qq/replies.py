@@ -10,14 +10,14 @@ from astrbot.api.message_components import Image, Plain
 from astrbot.api.platform import MessageSession
 from astrbot.api.star import Context, StarTools
 
-from .reply_policy import is_news, needs_card, preview
+from .policy import is_news, needs_card, preview
 
 PLATFORMS = ("qq_official", "qq_official_webhook")
 
 
 def render_pages(text: str, news: bool) -> list[bytes]:
     # Keep the short-text path working even on installations without image support.
-    from .reading_card import render_pages as render
+    from .card import render_pages as render
 
     return render(text, news)
 

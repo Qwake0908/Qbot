@@ -37,8 +37,9 @@ class PublishRolesTest(unittest.TestCase):
         scripts.mkdir(parents=True)
         for script in (ROOT / "scripts").glob("*.py"):
             shutil.copy(script, scripts)
-        shutil.copy(ROOT / "persona.py", self.repo)
-        shutil.copy(ROOT / "role_access.py", self.repo)
+        shutil.copytree(
+            ROOT / "qbot", self.repo / "qbot", ignore=shutil.ignore_patterns("__pycache__")
+        )
         self.manifest = scripts / "plugin-files.txt"
         self.base = [
             line

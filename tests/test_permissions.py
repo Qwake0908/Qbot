@@ -26,7 +26,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         root = Path(__file__).resolve().parents[1]
         self.enterContext(patch.object(sys, "path", [str(root.parent), *sys.path]))
         self.entry = importlib.import_module(f"{root.name}.main")
-        self.policy = importlib.import_module(f"{root.name}.permissions")
+        self.policy = importlib.import_module(f"{root.name}.qbot.permissions")
 
         from astrbot.api import AstrBotConfig
         from astrbot.api.star import Context

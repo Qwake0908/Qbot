@@ -12,9 +12,9 @@ from astrbot.api.platform import MessageType
 from astrbot.api.provider import ProviderRequest
 
 from .persona import Persona
-from .role_sessions import _session_key
-from .role_store import ConflictError, Record, RoleStore
-from .role_tools import RoleRequest
+from .sessions import _session_key
+from .store import ConflictError, Record, RoleStore
+from .tools import RoleRequest
 
 READ = "qbot_read_state"
 SAVE = "qbot_save_state"

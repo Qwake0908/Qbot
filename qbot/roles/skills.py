@@ -3,7 +3,7 @@
 from astrbot.api.event import AstrMessageEvent
 from astrbot.api.star import Context
 
-from .role_access import valid_name
+from .access import valid_name
 
 
 def _bindings(entries: list[str]) -> dict[str, str]:

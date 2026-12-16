@@ -18,7 +18,7 @@ class RoleSessionTest(unittest.IsolatedAsyncioTestCase):
         tmp = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, ASTRBOT_ROOT=tmp))
         self.enterContext(patch.object(sys, "path", [str(root.parent), *sys.path]))
-        module = importlib.import_module(f"{root.name}.role_sessions")
+        module = importlib.import_module(f"{root.name}.qbot.roles.sessions")
         self.main = importlib.import_module(f"{root.name}.main")
         self.data = Path(tmp)
         self.sessions_type = module.RoleSessions

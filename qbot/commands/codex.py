@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from astrbot.api.event import AstrMessageEvent
 
-    from .permissions import Permissions
+    from ..permissions import Permissions
 
 
 _TIMEOUT = 10

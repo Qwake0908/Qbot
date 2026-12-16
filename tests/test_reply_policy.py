@@ -3,7 +3,7 @@ import unittest
 from io import BytesIO
 from unittest.mock import patch
 
-from reply_policy import is_news, needs_card, preview
+from qbot.qq.policy import is_news, needs_card, preview
 
 
 class ReplyPolicyTest(unittest.TestCase):
@@ -34,7 +34,7 @@ class ReplyPolicyTest(unittest.TestCase):
 class CardTest(unittest.TestCase):
     def test_fixed_markdown_is_offline(self):
         from PIL import Image
-        from reading_card import WIDTH, _blocks, render_pages
+        from qbot.qq.card import WIDTH, _blocks, render_pages
 
         markdown = """# 公园新闻
 > 本周开放 **两场** 活动
@@ -70,7 +70,7 @@ print('中文')
 
     def test_long_text_wrap_and_page_bounds(self):
         from PIL import Image
-        from reading_card import MAX_HEIGHT, WIDTH, render_pages
+        from qbot.qq.card import MAX_HEIGHT, WIDTH, render_pages
 
         text = "# 说明\n\n" + ("较长内容，按段落阅读。" * 70 + "\n\n") * 4
         pages = render_pages(text)
@@ -82,7 +82,7 @@ print('中文')
                 page.verify()
 
     def test_page_limit_flags_partial_content(self):
-        import reading_card
+        from qbot.qq import card as reading_card
         from PIL import ImageDraw
 
         labels = []

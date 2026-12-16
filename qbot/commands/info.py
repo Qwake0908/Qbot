@@ -9,14 +9,14 @@ from astrbot.api.agents import AgentContextWrapper, AstrAgentContext
 from astrbot.api.event import AstrMessageEvent
 from astrbot.api.platform import MessageType
 
-from .chat_effort import ChatModel
-from .permissions import Action, Permissions, Role
-from .persona import Persona, role_label
-from .reply_policy import TEXT_LIMIT
-from .state_tools import READ, SAVE, state_tools
+from ..chat.effort import ChatModel
+from ..permissions import Action, Permissions, Role
+from ..roles.persona import Persona, role_label
+from ..qq.policy import TEXT_LIMIT
+from ..roles.state import READ, SAVE, state_tools
 
 if TYPE_CHECKING:
-    from .main import QbotPlugin
+    from ...main import QbotPlugin
 
 
 def help_text(event: AstrMessageEvent, permissions: Permissions) -> str:

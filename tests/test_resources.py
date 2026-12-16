@@ -18,7 +18,7 @@ class ResourceToolTest(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.dict(os.environ, ASTRBOT_ROOT=tmp))
         root = Path(__file__).resolve().parents[1]
         self.enterContext(patch.object(sys, "path", [str(root.parent), *sys.path]))
-        module = importlib.import_module(f"{root.name}.role_tools")
+        module = importlib.import_module(f"{root.name}.qbot.roles.tools")
         self.tools = module.role_tools
         self.role = module.Persona(
             "Guide", False, resources=("map.md",), source=Path(tmp), role_id="museum"

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from persona import resolve_role, resource_text
+from qbot.roles.persona import resolve_role, resource_text
 
 
 class CardTest(unittest.TestCase):

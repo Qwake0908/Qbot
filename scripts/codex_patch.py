@@ -12,7 +12,17 @@ _MAX_BYTES = 3 * 1024 * 1024
 _MAX_FILE = 256 * 1024
 _MAX_FILES = 512
 _ROOT = {"LICENSE", "_conf_schema.json", "metadata.yaml"}
-_READ_ONLY = {"AGENTS.md", "codex_commands.py", "permissions.py", "scripts/setup.sh"}
+_READ_ONLY = {
+    "AGENTS.md",
+    "scripts/setup.sh",
+    "qbot/commands/codex.py",
+    "qbot/permissions.py",
+    # A rollback can still supply the flat plugin tree.
+    "codex_commands.py",
+    "permissions.py",
+}
+_MODULE = r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*"
+_PACKAGE = re.compile(rf"qbot/(?:{_MODULE}/)?(?:__init__|{_MODULE})\.py")
 _SECRET = re.compile(
     r"(?im)-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----|github_pat_[\w]{16,}|"
     r"gh[pousr]_\w{24,}|sk-[\w-]{22,}|AKIA[A-Z0-9]{16}|"
@@ -27,10 +37,12 @@ def _allowed(name: str) -> bool:
     if not isinstance(name, str) or len(name) > 240:
         return False
     parts = name.split("/")
+    module = _PACKAGE.fullmatch(name) is not None
     for part in parts:
         if (
             not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}", part)
             or part.endswith(".")
+            or (part.lower() == "__init__.py" and not module)
             or part.lower()
             in {
                 "__pycache__",
@@ -38,7 +50,6 @@ def _allowed(name: str) -> bool:
                 "conftest.py",
                 "sitecustomize.py",
                 "usercustomize.py",
-                "__init__.py",
                 "setup.py",
                 "credentials",
             }
@@ -53,7 +64,8 @@ def _allowed(name: str) -> bool:
     if len(parts) == 1:
         return name in _ROOT or name.endswith((".py", ".md"))
     return (
-        (parts[0] == "tests" and name.endswith((".py", ".txt", ".md", ".json")))
+        module
+        or (parts[0] == "tests" and name.endswith((".py", ".txt", ".md", ".json")))
         or (parts[0] == "docs" and name.endswith((".md", ".txt")))
         or (parts[0] == "scripts" and name.endswith((".py", ".sh", ".txt")))
         or (parts[0] == "roles" and name.endswith((".toml", ".md", ".txt")))
@@ -183,7 +195,12 @@ def _changes(before, after, blocked):
         for name in before.keys() | after.keys()
         if before.get(name) != after.get(name)
     )
-    if any(name in _READ_ONLY or name.startswith("scripts/codex_") for name in changed):
+    if any(
+        name in _READ_ONLY
+        or name.startswith("scripts/codex_")
+        or name.endswith("/__init__.py")
+        for name in changed
+    ):
         raise ValueError("禁止修改开发约束、权限或开发服务")
     return changed
 

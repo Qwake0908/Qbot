@@ -4,7 +4,7 @@ from astrbot.api import FunctionTool, ToolExecResult
 from astrbot.api.agents import AgentContextWrapper
 from astrbot.api.platform import MessageType
 
-from .permissions import Action, Permissions
+from ..permissions import Action, Permissions
 
 
 class PrivateTaskTool(FunctionTool):

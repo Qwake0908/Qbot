@@ -11,7 +11,7 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
-from codex_commands import _exchange
+from qbot.commands.codex import _exchange
 
 from scripts import codex_broker as broker
 from scripts import codex_patch

@@ -1,0 +1,58 @@
+# 开发与发布
+
+从 [main.py](../main.py) 的 `QbotPlugin` 开始。这里注册 AstrBot 指令和事件钩子，持有当前插件实例的状态。要改某项能力，先在对应目录里找实现。
+
+## 代码导航
+
+| 想修改的行为 | 入口 |
+| --- | --- |
+| 指令、菜单和状态页 | [qbot/commands/](../qbot/commands/) 下的 `info.py`、`roles.py`、`users.py` 和 `codex.py` |
+| 谁能操作 | [qbot/permissions.py](../qbot/permissions.py) 统一判断用户等级、平台和会话权限 |
+| 选择模型、设置思考等级、限制私聊任务创建 | [qbot/chat/](../qbot/chat/) 下的 `models.py`、`effort.py` 和 `tasks.py` |
+| 角色的加载与可见性 | [qbot/roles/](../qbot/roles/) 下的 `persona.py` 解析角色卡，`access.py` 校验规则，`sessions.py` 保存选择 |
+| 角色的素材、存档和技能 | [tools.py](../qbot/roles/tools.py) 读取素材，[state.py](../qbot/roles/state.py) 与 [store.py](../qbot/roles/store.py) 管理存档，[skills.py](../qbot/roles/skills.py) 选择清单 |
+| QQ 回复与群消息投递 | [qbot/qq/](../qbot/qq/) 下的 `policy.py` 判断是否转图，`card.py` 排版，`replies.py` 处理消息，`scenes.py` 恢复群场景 |
+
+[roles/](../roles/) 存放随插件公开分发的角色卡，和 [qbot/roles/](../qbot/roles/) 中的 Python 代码分开管理。要调整助手的表达风格，直接看 [助手提示词](../roles/assistant/prompts/)。私有角色安装与公开导出见[角色指南](roles.md)。
+
+## 一条消息经过哪些步骤
+
+1. AstrBot 识别发送者和会话。匹配指令时，插件校验权限，直接返回指令结果。帮助和状态查询不会发起模型请求。
+2. 普通对话由 `prepare_qq_reply` 选出可访问的角色。角色可以指定模型提供商和 Skill 清单，设置仅作用于本轮消息。
+3. AstrBot 组装请求。Qbot 限制私聊定时任务，注入角色提示词、可用工具和存档摘要，再为最终模型选择思考等级。
+4. QQ 回复按角色设置保留文字或转成长图。主动消息在原生发送工具调用前应用同一规则。实际投递由 AstrBot 和 QQ 平台完成。
+
+## 验证
+
+在仓库根目录执行。基础检查需要 Linux、Python 3.12+、Git、Bash 和 SQLite。
+
+```sh
+bash scripts/setup.sh
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+`setup.sh` 检查虚拟环境和 SQLite。没有 AstrBot 或渲染依赖时，相应用例会跳过。发布前应在带有 AstrBot、QQ 适配器和[长图依赖](qq.md#排版和依赖)的隔离环境中再次运行完整测试，核对跳过项。
+
+| 改动 | 优先检查 |
+| --- | --- |
+| 指令和权限 | `test_permissions.py`、`test_effort.py`、`test_private_tasks.py` |
+| 角色和存档 | `test_cards.py`、`test_role_*.py`、`test_resources.py`、`test_state_tools.py` |
+| QQ 消息与长图 | `test_qq_group_scene.py`、`test_reply_*.py`、`test_astrbot.py` |
+| 目录与发行包 | `test_package.py`、`test_publish_roles.py`、`test_codex_*.py` |
+
+[测试](../tests/) 使用临时目录、虚构事件和模拟发送接口。不会调用真实模型或向 QQ 发送消息。真实平台投递需另行验证。
+
+## 打包与回滚
+
+版本号以 [metadata.yaml](../metadata.yaml) 为准。新增、移动或移除运行文件时更新[插件文件清单](../scripts/plugin-files.txt)。打包脚本从指定附注标签读取源码和清单，未提交的改动不会进入 ZIP。
+
+```sh
+tag=$(git describe --abbrev=0 --match 'v[0-9]*')
+bash scripts/package.sh "$tag"
+```
+
+核对脚本输出的提交、文件清单和 SHA-256。首次安装见[项目首页](../README.md#安装)。手动更新或回滚时，用目标标签的包完整替换插件代码目录，避免新旧模块混用。保留 AstrBot 的插件配置和数据目录，仅重载 Qbot，再确认版本、指令、插件日志和 `/状态`。
+
+若启用了 [Codex 宿主机服务](../deploy/README.md)，还要确认源码快照包含所有插件模块，权限入口仍受保护。服务脚本在插件 ZIP 之外独立安装。
+
+[项目首页](../README.md) · [开发规范与发布流程](../AGENTS.md#8-版本发布与回滚)

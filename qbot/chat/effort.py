@@ -8,8 +8,8 @@ from astrbot.api.platform import MessageType
 from astrbot.api.provider import Provider, ProviderRequest
 from astrbot.api.star import Star
 
-from .permissions import Permissions
-from .persona import Persona
+from ..permissions import Permissions
+from ..roles.persona import Persona
 
 DEFAULT = "high"
 # Magpie v0.1.6574 accepts effort suffixes only up to max, even on GPT models

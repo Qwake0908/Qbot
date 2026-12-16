@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-import codex_commands as commands
+from qbot.commands import codex as commands
 
 JOB = "01abcdef2345"
 OWNER = "a" * 64
@@ -128,7 +128,7 @@ class CodexAccessTest(unittest.IsolatedAsyncioTestCase):
         self.root = Path(tmp)
         root = Path(__file__).resolve().parents[1]
         self.enterContext(patch.object(sys, "path", [str(root.parent), *sys.path]))
-        policy = importlib.import_module(f"{root.name}.permissions")
+        policy = importlib.import_module(f"{root.name}.qbot.permissions")
         self.permissions = policy.Permissions({"advanced_users": ["demo:vip"]})
         self.send = self.enterContext(
             patch.object(commands, "_exchange", return_value="收到")

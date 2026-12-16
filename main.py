@@ -9,21 +9,26 @@ from astrbot.api.platform import MessageType
 from astrbot.api.provider import Provider, ProviderRequest
 from astrbot.api.star import Context, Star, StarTools
 
-from .chat_effort import ChatEffort
-from .chat_info import help_text, status_text
-from .chat_models import handle_model
-from .codex_commands import handle_codex
-from .permission_commands import handle_command
-from .permissions import Permissions
-from .persona import Persona, resolve_role, role_label, visible_roles
-from .private_tasks import PrivateTaskTool
-from .qq_group_scene import QQGroupScenes
-from .qq_replies import PLATFORMS, QQReplies
-from .reply_policy import GUIDE
-from .role_sessions import RoleSessions
-from .role_tools import RoleRequest, role_tools
-from .skill_profiles import select_skills
-from .state_tools import attach_state, clear_saved_data
+from .qbot.chat.effort import ChatEffort
+from .qbot.chat.models import handle_model
+from .qbot.chat.tasks import PrivateTaskTool
+from .qbot.commands import roles
+from .qbot.commands.codex import handle_codex
+from .qbot.commands.info import help_text, status_text
+from .qbot.commands.users import handle_command
+from .qbot.permissions import Permissions
+from .qbot.qq.policy import GUIDE
+from .qbot.qq.replies import PLATFORMS, QQReplies
+from .qbot.qq.scenes import QQGroupScenes
+from .qbot.roles.persona import Persona, resolve_role, role_label
+from .qbot.roles.sessions import RoleSessions
+from .qbot.roles.skills import select_skills
+from .qbot.roles.state import attach_state, clear_saved_data
+from .qbot.roles.tools import RoleRequest, role_tools
+
+
+def _plain_reply(event: AstrMessageEvent, text: str) -> MessageEventResult:
+    return event.plain_result(text).use_t2i(False).use_markdown(False)
 
 
 class QbotPlugin(Star):
@@ -66,7 +71,7 @@ class QbotPlugin(Star):
         except Exception as exc:
             self.logger.error("Qbot 权限指令处理失败（%s）。", type(exc).__name__)
             text = "权限操作失败，请检查插件配置并重新查询名单。"
-        return event.plain_result(text).use_t2i(False).use_markdown(False)
+        return _plain_reply(event, text)
 
     @filter.permission_type(filter.PermissionType.ADMIN)
     @filter.command("codex")
@@ -78,7 +83,7 @@ class QbotPlugin(Star):
         except Exception as exc:
             self.logger.error("Qbot 开发服务请求异常（%s）。", type(exc).__name__)
             text = "开发请求未确认，请先用 /codex 状态 查询。"
-        return event.plain_result(text).use_t2i(False).use_markdown(False)
+        return _plain_reply(event, text)
 
     @filter.command("model")
     async def model_command(self, event: AstrMessageEvent) -> MessageEventResult:
@@ -114,7 +119,7 @@ class QbotPlugin(Star):
         except Exception as exc:
             self.logger.error("Qbot /%s 操作失败（%s）。", command, type(exc).__name__)
             text = f"无法确认操作结果，请稍后用 /{command} 查询。"
-        return event.plain_result(text).use_t2i(False).use_markdown(False)
+        return _plain_reply(event, text)
 
     @filter.on_llm_request(priority=-110)
     async def apply_effort(self, event: AstrMessageEvent, req: ProviderRequest) -> None:
@@ -129,7 +134,7 @@ class QbotPlugin(Star):
         """按当前用户权限和会话类型列出可用指令。"""
         event.should_call_llm(True)
         text = help_text(event, self.permissions)
-        return event.plain_result(text).use_t2i(False).use_markdown(False)
+        return _plain_reply(event, text)
 
     @filter.command("状态", alias={"qstatus"})
     async def show_status(self, event: AstrMessageEvent) -> MessageEventResult:
@@ -141,7 +146,7 @@ class QbotPlugin(Star):
         except Exception as exc:
             self.logger.warning("Qbot 状态查询失败（%s）。", type(exc).__name__)
             text = "暂时无法读取当前会话状态，请稍后重试。"
-        return event.plain_result(text).use_t2i(False).use_markdown(False)
+        return _plain_reply(event, text)
 
     @filter.command("权限")
     async def show_permissions(self, event: AstrMessageEvent) -> MessageEventResult:
@@ -176,34 +181,8 @@ class QbotPlugin(Star):
     async def list_roles(self, event: AstrMessageEvent) -> MessageEventResult:
         """查看当前会话可见的角色，可指定页码。"""
         event.should_call_llm(True)
-        parts = event.get_message_str().split()
-        text = "用法：/角色列表 或 /角色列表 页码"
-        if len(parts) == 1 or (
-            len(parts) == 2
-            and parts[1].isascii()
-            and parts[1].isdigit()
-            and len(parts[1]) <= 5
-        ):
-            page = int(parts[1]) if len(parts) == 2 else 1
-            try:
-                labels = await asyncio.to_thread(
-                    visible_roles, self.data_dir, self.permissions.audience(event)
-                )
-                pages = [""]
-                for label in labels:
-                    if len(pages[-1]) + len(label) > 170:
-                        pages.append("")
-                    pages[-1] += "\n" + label
-                if not labels:
-                    text = "当前会话暂无可用角色。"
-                elif 1 <= page <= len(pages):
-                    text = f"可用角色（{page}/{len(pages)}）{pages[page - 1]}"
-                else:
-                    text = f"角色列表共 {len(pages)} 页。"
-            except (OSError, ValueError, RecursionError):
-                self.logger.warning("Qbot 角色列表读取失败。")
-                text = "暂时无法读取角色列表。"
-        return event.plain_result(text).use_t2i(False).use_markdown(False)
+        text = await roles.list_roles(event, self)
+        return _plain_reply(event, text)
 
     @filter.command("当前角色")
     async def current_role(self, event: AstrMessageEvent) -> MessageEventResult:
@@ -211,35 +190,14 @@ class QbotPlugin(Star):
         event.should_call_llm(True)
         role = await self._persona(event)
         text = f"当前角色为 {role_label(role)}。" if role else "当前会话暂无可用角色。"
-        return event.plain_result(text).use_t2i(False).use_markdown(False)
+        return _plain_reply(event, text)
 
     @filter.command("切换角色")
     async def switch_role(self, event: AstrMessageEvent) -> MessageEventResult:
         """切换当前会话的角色，使用“默认”恢复默认角色。"""
         event.should_call_llm(True)
-        parts = event.get_message_str().split()
-        text = "用法：/切换角色 角色标识，或 /切换角色 默认"
-
-        async def validate(role_id: str | None) -> None:
-            role = await asyncio.to_thread(
-                resolve_role,
-                self.data_dir,
-                role_id,
-                audience=self.permissions.audience(event),
-                strict=True,
-            )
-            self._check_provider(role)
-
-        if len(parts) == 2:
-            try:
-                role_id = None if parts[1] == "默认" else parts[1]
-                text = await self.roles.switch(event, role_id, validate)
-            except (OSError, ValueError, RecursionError):
-                text = "角色不可用，请检查角色标识和配置。"
-            except Exception as exc:
-                self.logger.error("Qbot 角色切换失败（%s）。", type(exc).__name__)
-                text = "无法确认角色切换结果，请检查插件存储。"
-        return event.plain_result(text).use_t2i(False).use_markdown(False)
+        text = await roles.switch_role(event, self)
+        return _plain_reply(event, text)
 
     @filter.on_llm_request()
     async def guard_private_tasks(

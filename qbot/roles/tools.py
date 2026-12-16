@@ -10,7 +10,7 @@ from astrbot.api.agents import AgentContextWrapper
 from astrbot.api.event import AstrMessageEvent
 
 from .persona import Persona, resolve_role, resource_text
-from .role_sessions import RoleSessions
+from .sessions import RoleSessions
 
 _DEFAULT_LIMIT = 8000
 _MAX_LIMIT = 16000

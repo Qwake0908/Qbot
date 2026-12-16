@@ -8,6 +8,23 @@ import zipfile
 from pathlib import Path
 
 
+class PluginLayoutTest(unittest.TestCase):
+    def test_code_is_in_both_release_manifest_and_development_snapshot(self):
+        from scripts import codex_patch
+
+        root = Path(__file__).resolve().parents[1]
+        manifest = (root / "scripts/plugin-files.txt").read_text().splitlines()
+        modules = {p.relative_to(root).as_posix() for p in (root / "qbot").rglob("*.py")}
+        self.assertIn("qbot/__init__.py", modules)
+        self.assertCountEqual(
+            [name for name in manifest if name.endswith(".py")], {"main.py", *modules}
+        )
+        for name in manifest:
+            with self.subTest(path=name):
+                self.assertTrue((root / name).is_file())
+                self.assertTrue(codex_patch._allowed(name))
+
+
 class PackageTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -55,6 +72,51 @@ class PackageTest(unittest.TestCase):
         self.git("commit", "-qm", "package fixture")
         self.git("tag", "-a", f"v{version}", "-m", "release")
 
+    def test_packaged_modules_are_exactly_the_listed_blobs(self):
+        paths = [
+            "_conf_schema.json",
+            "qbot/__init__.py",
+            "qbot/chat_info.py",
+            "qbot/role_cards/__init__.py",
+            "qbot/role_cards/tools_v2.py",
+        ]
+        extras = [
+            "qbot/chat_info.py.bak/draft.py",
+            "qbot/chat_info/debug.py",
+            "qbot/role_cards/other.py",
+            "qbot/role_cards_extra/tools_v2.py",
+            "qbot_extra/chat_info.py",
+        ]
+        for name in paths + extras:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("tagged")
+        self.tag_with_files(*paths, version="0.14.0")
+        (self.root / paths[-1]).write_text("draft")
+        result = self.package("v0.14.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(self.root / "dist/v0.14.0/astrbot_plugin_qbot.zip") as z:
+            self.assertCountEqual(
+                [item.filename for item in z.infolist() if not item.is_dir()],
+                [*self.base_manifest.splitlines(), *paths],
+            )
+            self.assertEqual(z.read(paths[-1]), b"tagged")
+
+    def test_root_modules_only_allowed_for_legacy_rollbacks(self):
+        (self.root / "permissions.py").write_text("legacy")
+        for version in ("0.12.0", "0.13.0", "0.14.0", "1.0.0"):
+            with self.subTest(version=version):
+                self.tag_with_files("permissions.py", version=version)
+                result = self.package(f"v{version}")
+                archive = self.root / "dist" / f"v{version}" / "astrbot_plugin_qbot.zip"
+                if version in ("0.12.0", "0.13.0"):
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    with zipfile.ZipFile(archive) as z:
+                        self.assertEqual(z.read("permissions.py"), b"legacy")
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(archive.exists())
+
     def test_public_roles_include_only_listed_tagged_files(self):
         paths = [
             "roles/museum-1/role.toml",
@@ -99,8 +161,34 @@ class PackageTest(unittest.TestCase):
         self.assertNotEqual(self.package("v1.0.0").returncode, 0)
         self.assertFalse((self.root / "dist").exists())
 
-    def test_reject_invalid_role_paths(self):
+    def test_reject_module_directory_or_link(self):
+        module = self.root / "qbot/chat.py"
+        module.mkdir(parents=True)
+        (module / "unlisted.py").write_text("excluded")
+        link = self.root / "qbot/linked.py"
+        link.symlink_to("../main.py")
+        for index, path in enumerate((module, link)):
+            with self.subTest(path=path.name):
+                version = f"0.14.{index}"
+                self.tag_with_files(path.relative_to(self.root).as_posix(), version=version)
+                self.assertNotEqual(self.package(f"v{version}").returncode, 0)
+                self.assertFalse((self.root / "dist").exists())
+
+    def test_reject_invalid_manifest_paths(self):
         invalid_paths = (
+            "README.md",
+            "scripts/setup.py",
+            "tests/test_main.py",
+            "qbot/../main.py",
+            "qbot/.hidden.py",
+            "qbot/module.pyc",
+            "qbot/readme.md",
+            "qbot/__main__.py",
+            "qbot/ChatInfo.py",
+            "qbot/1tools.py",
+            "qbot/role-cards/card.py",
+            "qbot/role_cards/",
+            "qbot/role_cards/sub/cards.py",
             "roles/Museum/role.toml",
             "roles/museum/prompts/1guide.md",
             "roles/museum/prompts/guide.txt",

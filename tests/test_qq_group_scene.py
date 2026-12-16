@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-from qq_group_scene import QQGroupScenes
+from qbot.qq.scenes import QQGroupScenes
 
 
 def make_adapter(appid="100", name="qq_official"):

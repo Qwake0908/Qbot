@@ -24,6 +24,11 @@ class CodexPatchTest(unittest.TestCase):
             "AGENTS.md": "project rules\n",
             "README.md": "demo\n",
             "permissions.py": "rules\n",
+            "qbot/permissions.py": "access rules\n",
+            "qbot/__init__.py": "",
+            "qbot/commands/__init__.py": "",
+            "qbot/commands/codex.py": "admin only\n",
+            "qbot/commands/info.py": "help\n",
             "main.py": "".join(f"line {i}\n" for i in range(30)),
             "scripts/run.sh": "original\n",
         }
@@ -89,6 +94,17 @@ class CodexPatchTest(unittest.TestCase):
         self.assertFalse(os.access(self.repo / "tests/test_it.py", os.X_OK))
         self.assertFalse((self.root / "outside").exists())
 
+    def test_plugin_package_supports_edits_but_protects_entry_points(self):
+        name = "qbot/commands/info.py"
+        update = self.prepare(**{name: "updated help\n"})
+        for protected in ("qbot/permissions.py", "qbot/commands/codex.py"):
+            with self.subTest(protected=protected), self.assertRaises(ValueError):
+                broker.diff(self.repo, self.base, {
+                    key: value for key, value in self.files.items() if key != protected
+                })
+        broker.apply(self.repo, self.base, update)
+        self.assertEqual((self.repo / name).read_text(), "updated help\n")
+
     def test_worker_paths_and_protected_files(self):
         for name in (
             "../outside.py",
@@ -119,6 +135,15 @@ class CodexPatchTest(unittest.TestCase):
             "sitecustomize.py",
             "other/x.py",
             "tests/conftest.py",
+            "tests/__init__.py",
+            "qbot/commands/codex.py",
+            "qbot/permissions.py",
+            "qbot/commands/__init__.py",
+            "qbot/__init__.py",
+            "qbot/deep/path/info.py",
+            "qbot/chat/settings.toml",
+            "qbot/chat/tokens.py",
+            "qbot/chat/../other.py",
         ):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 self.prepare(**{name: "text"})

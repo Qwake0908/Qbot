@@ -7,7 +7,7 @@ from astrbot.api import AstrBotConfig
 from astrbot.api.event import AstrMessageEvent
 from astrbot.api.platform import MessageType
 
-from .role_access import Audience
+from .roles.access import Audience
 
 
 class Action(Enum):

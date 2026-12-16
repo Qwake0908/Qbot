@@ -8,7 +8,7 @@ from astrbot.api.event import AstrMessageEvent
 from astrbot.api.platform import MessageType
 from astrbot.api.star import Star
 
-from .permissions import Permissions
+from ..permissions import Permissions
 from .persona import _valid_name
 
 

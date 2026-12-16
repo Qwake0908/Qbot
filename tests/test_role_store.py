@@ -9,7 +9,7 @@ from dataclasses import FrozenInstanceError
 from pathlib import Path
 from threading import Barrier
 
-from role_store import ConflictError, Record, RoleStore
+from qbot.roles.store import ConflictError, Record, RoleStore
 
 FIRST = "ab" * 32
 SECOND = "cd" * 32

@@ -4,7 +4,7 @@ from astrbot.api.event import AstrMessageEvent
 from astrbot.api.provider import Provider, ProviderType
 from astrbot.api.star import Context
 
-from .persona import Persona
+from ..roles.persona import Persona
 
 
 async def handle_model(

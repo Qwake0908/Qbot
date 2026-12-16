@@ -8,13 +8,8 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# The publisher and installer also import this module outside AstrBot.
-if __package__:
-    from .role_access import Audience, Rule, parse_access
-    from .role_access import valid_name as _valid_name
-else:
-    from role_access import Audience, Rule, parse_access
-    from role_access import valid_name as _valid_name
+from .access import Audience, Rule, parse_access
+from .access import valid_name as _valid_name
 
 _MAX_CONTENT_BYTES = 1024 * 1024
 _MAX_MODULES = 16
@@ -110,7 +105,8 @@ def load_persona(root: Path) -> Persona | None:
         return Persona("\n\n".join(parts), policy)
 
 
-_BUNDLED = Path(__file__).resolve().parent
+# Public cards live in the plugin's roles/ directory, separate from this package.
+_BUNDLED = Path(__file__).resolve().parents[2]
 _RESOURCE = re.compile(
     r"(?:[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}/){0,7}[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}\.(?:md|txt)"
 )

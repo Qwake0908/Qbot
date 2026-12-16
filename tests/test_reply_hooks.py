@@ -223,7 +223,7 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
         from astrbot.api.message_components import Plain
 
         event = self.event("qq_official", Plain("长" * 201))
-        target = f"{self.entry.__package__}.qq_replies.render_pages"
+        target = f"{self.entry.__package__}.qbot.qq.replies.render_pages"
         with patch(target, side_effect=RuntimeError("internal-error")) as render:
             await self.plugin.format_qq_reply(event)
         render.assert_called()
@@ -367,7 +367,7 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args["messages"][1], file)
         event = self.event("qq_official")
         with patch(
-            f"{self.entry.__package__}.qq_replies.render_pages",
+            f"{self.entry.__package__}.qbot.qq.replies.render_pages",
             side_effect=ValueError("secret"),
         ):
             await self.plugin.format_qq_tool(event, tool, args)

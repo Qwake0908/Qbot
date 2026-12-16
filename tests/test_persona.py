@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from persona import Persona, load_persona
+from qbot.roles.persona import Persona, load_persona
 
 
 class ProfileTest(unittest.TestCase):

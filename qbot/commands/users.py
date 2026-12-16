@@ -6,7 +6,7 @@ from astrbot.api.event import AstrMessageEvent
 from astrbot.api.message_components import At, AtAll, Plain
 from astrbot.api.platform import MessageType
 
-from .permissions import Action, Permissions
+from ..permissions import Action, Permissions
 
 
 def _target(event: AstrMessageEvent) -> str | None:
