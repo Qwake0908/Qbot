@@ -14,6 +14,7 @@ class Action(Enum):
     CREATE_PRIVATE_TASK = auto()
     SWITCH_ROLE_CARD = auto()
     MANAGE_ADVANCED_USERS = auto()
+    ADJUST_CHAT = auto()
     CONFIGURE_BOT = auto()
     DEVELOP_QBOT = auto()
 
@@ -29,6 +30,7 @@ class Role(Enum):
         return self is Role.ADVANCED and action in (
             Action.CREATE_PRIVATE_TASK,
             Action.SWITCH_ROLE_CARD,
+            Action.ADJUST_CHAT,
         )
 
 
@@ -125,12 +127,17 @@ class Permissions:
         except Exception:
             return False
 
-    def can_set_effort(self, event: AstrMessageEvent) -> bool:
-        """Require an administrator's own message, as for the provider command."""
-        if getattr(event, "source", None) is not None or event.event_kind != "message":
+    def can_adjust_chat(self, event: AstrMessageEvent) -> bool:
+        """Authorize model and effort changes for a human in this session."""
+        if (
+            not isinstance(event, AstrMessageEvent)
+            or getattr(event, "source", None) is not None
+            or event.event_kind != "message"
+            or event.get_extra("_api_key_allow_admin_role") is False
+        ):
             return False
         role = self.role(event)
-        return role is not None and role.allows(Action.CONFIGURE_BOT)
+        return role is not None and role.allows(Action.ADJUST_CHAT)
 
     def can_switch_role(self, event: AstrMessageEvent) -> bool:
         """Only a human administrator can change a shared group role."""

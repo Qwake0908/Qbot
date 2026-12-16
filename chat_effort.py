@@ -91,7 +91,7 @@ class ChatEffort:
         choice = args[0].lower()
         if len(args) != 1 or choice not in (*levels, "default", "默认"):
             return f"未修改。当前模型可选 {options}，或用 /effort default 恢复默认。"
-        if key != _key(event) or not self.permissions.can_set_effort(event):
+        if key != _key(event) or not self.permissions.can_adjust_chat(event):
             return "会话或权限已变化，未修改思考等级。"
         value = choice if choice in levels else None
         await self.star.put_kv_data(key, value)

@@ -98,18 +98,43 @@ class EffortTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.provider.get_model(), CODEX)
         self.provider.set_model.assert_not_called()
 
-    async def test_only_current_human_admin_can_write(self):
+    async def test_advanced_user_can_write_in_private_and_group_until_removed(self):
+        private = self.event("vip", admin=False)
+        group = self.event("vip", admin=False, group="shared")
+        await self.command(private, "low")
+        await self.command(group, "medium")
+        member = self.event("member", admin=False, group="shared")
+        self.assertEqual(await self.model(private), f"{CODEX}:low")
+        self.assertEqual(await self.model(member), f"{CODEX}:medium")
+
+        self.config["advanced_users"].clear()
+        self.plugin.put_kv_data.reset_mock()
+        for event in (private, group):
+            await self.command(event, "high")
+            await self.command(event, "default")
+        self.plugin.put_kv_data.assert_not_awaited()
+        self.assertEqual(await self.model(private), f"{CODEX}:low")
+        self.assertEqual(await self.model(member), f"{CODEX}:medium")
+
+    async def test_reject_untrusted_or_unprivileged_writes(self):
         revoked = self.event()
         await self.command(revoked, "low")
         revoked.role = "member"
         automatic = self.event()
         automatic.source = "cron"
+        forged = self.event()
+        forged.set_extra("_api_key_allow_admin_role", False)
+        impersonated = self.event("vip", admin=False)
+        impersonated.source = "plugin"
         self.plugin.put_kv_data.reset_mock()
         for denied in (
             revoked,
             self.event("member", admin=False),
-            self.event("vip", admin=False),
-            self.event("vip", admin=False, group="shared"),
+            self.event("member", admin=False, group="shared"),
+            self.event("vip", admin=False, platform="other"),
+            self.event("vip", admin=False, platform="other", group="shared"),
+            forged,
+            impersonated,
             self.event("", group="shared"),
             self.event(platform=""),
             automatic,
@@ -178,12 +203,18 @@ class EffortTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.model(self.event()), f"{CODEX}:high")
 
     async def test_revoke_while_resolving_provider(self):
-        event = self.event()
+        admin = self.event()
 
         async def revoke(umo):
-            event.role = "member"
+            if umo == admin.unified_msg_origin:
+                admin.role = "member"
+            else:
+                self.config["advanced_users"].clear()
             return self.provider
 
-        self.context.get_using_provider_async.side_effect = revoke
-        await self.command(event, "low")
+        lookup = self.context.get_using_provider_async
+        lookup.side_effect = revoke
+        await self.command(admin, "low")
+        await self.command(self.event("vip", admin=False, group="shared"), "low")
+        self.assertEqual(lookup.await_count, 2)
         self.plugin.put_kv_data.assert_not_awaited()

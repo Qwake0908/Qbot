@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 ADMIN = "AA" * 16
 USER = "B3" * 16
@@ -48,7 +48,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         }
         self.assertEqual(
             set(self.commands),
-            {"权限", "高级用户列表", "添加高级用户", "移除高级用户", "切换角色", "角色列表", "当前角色", "codex", "effort"},
+            {"权限", "高级用户列表", "添加高级用户", "移除高级用户", "切换角色", "角色列表", "当前角色", "codex", "effort", "model"},
         )
 
     def event(self, text, *, sender=ADMIN, platform="demo", group=""):
@@ -130,9 +130,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(event.call_llm)
         return result.chain[0].text
 
-    async def test_effort_qq_group_command_and_admin_filter(self):
-        from unittest.mock import AsyncMock
-
+    async def test_qq_group_chat_settings_use_qbot_permissions(self):
         self.plugin._persona = AsyncMock(return_value=None)
         self.plugin.put_kv_data = AsyncMock()
         provider = Mock(spec=self.entry.Provider)
@@ -143,11 +141,115 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
             event = await self.qq_group("effort low", [], webhook=webhook)
             self.assertIn("low", await self.invoke(event))
             self.assertEqual(self.plugin.put_kv_data.await_args.args[1], "low")
+            self.plugin.context.get_all_providers.return_value = [provider]
+            listing = await self.qq_group("model", [], webhook=webhook)
+            self.assertIn("DeepSeek-Flash", await self.invoke(listing))
         user = self.event("effort max", sender=USER)
-        filters = self.commands["effort"].event_filters
-        self.assertFalse(all(f.filter(user, {}) for f in filters))
-        self.assertIn("管理员", await self.invoke(user, bypass_filter=True))
+        self.assertIn("高级用户", await self.invoke(user))
         self.assertEqual(self.plugin.put_kv_data.await_count, 2)
+
+    async def test_model_and_effort_use_current_advanced_membership(self):
+        from astrbot.api.provider import ProviderType
+
+        first = Mock(spec=self.entry.Provider)
+        second = Mock(spec=self.entry.Provider)
+        first.get_model.return_value = "minimax-cn/DeepSeek-Flash"
+        second.get_model.return_value = "codex/gpt-6.2-sol"
+        first.meta.return_value.id = "primary"
+        second.meta.return_value.id = "secondary"
+        first.provider_config = second.provider_config = {"provider_source_id": "magpie"}
+        providers = [first, second]
+        selected = {}
+        ctx = self.plugin.context
+        ctx.get_all_providers.return_value = providers
+        ctx.get_using_provider_async.side_effect = lambda umo: selected.get(umo, first)
+
+        async def change(provider_id, provider_type, umo):
+            self.assertEqual(provider_type, ProviderType.CHAT_COMPLETION)
+            self.assertTrue(umo)
+            selected[umo] = next(p for p in providers if p.meta().id == provider_id)
+
+        change_provider = AsyncMock(side_effect=change)
+        ctx.provider_manager = Mock(set_provider=change_provider)
+        self.plugin._persona = AsyncMock(return_value=None)
+        self.plugin.get_kv_data = AsyncMock(return_value=None)
+        self.plugin.put_kv_data = AsyncMock()
+        await self.invoke(self.event("添加高级用户 " + USER))
+        private = self.event("model 2", sender=USER)
+        group = self.event("model 2", sender=USER, group=GROUP)
+        for event in (private, group):
+            self.assertIn("gpt-6.2-sol", await self.invoke(event))
+            change_provider.assert_awaited_with(
+                provider_id="secondary",
+                provider_type=ProviderType.CHAT_COMPLETION,
+                umo=event.unified_msg_origin,
+            )
+        self.assertEqual(len(selected), 2)
+        listing = await self.invoke(self.event("model", group=GROUP))
+        self.assertIn("2. gpt-6.2-sol ✓", listing)
+        self.assertIn("1. DeepSeek-Flash ✓", await self.invoke(self.event("model")))
+        for group_id in ("", GROUP):
+            level = self.event("effort xhigh", sender=USER, group=group_id)
+            self.assertIn("xhigh", await self.invoke(level))
+        self.assertEqual(self.plugin.put_kv_data.await_count, 2)
+        self.assertIn("DeepSeek-Flash", await self.invoke(self.event("model 1", group=GROUP)))
+        self.assertIs(selected[private.unified_msg_origin], second)
+        self.assertIs(selected[group.unified_msg_origin], first)
+        for bad in ("model tts 1", "model stt 1", "model --inherit", "model 0",
+                    "model -1", "model 3", "model 1 2", "model primary"):
+            self.assertIn("/model", await self.invoke(self.event(bad, sender=USER)))
+        self.assertEqual(change_provider.await_count, 3)
+        automated = self.event("model 2", sender=USER)
+        automated.source = "cron"
+        for denied in (
+            automated, self.event("model 1", sender=USER, platform="other"),
+            self.event("model", sender=OTHER), self.event("model 1", sender=OTHER),
+            self.event("model 1", sender=""),
+        ):
+            self.assertIn("高级用户", await self.invoke(denied))
+        await self.invoke(self.event("移除高级用户 " + USER))
+        for event in (private, group, level):
+            self.assertIn("高级用户", await self.invoke(event))
+        self.assertEqual(change_provider.await_count, 3)
+        self.assertEqual(self.plugin.put_kv_data.await_count, 2)
+
+    async def test_model_switch_acknowledges_write_with_old_message_snapshot(self):
+        ctx = self.plugin.context
+        first = Mock(spec=self.entry.Provider)
+        second = Mock(spec=self.entry.Provider)
+        second.get_model.return_value = "codex/gpt-6.2-sol"
+        second.meta.return_value.id = "secondary"
+        ctx.get_all_providers.return_value = [first, second]
+        ctx.get_using_provider_async.return_value = first
+        ctx.provider_manager = Mock(set_provider=AsyncMock())
+        self.plugin._persona = AsyncMock(return_value=None)
+        reply = await self.invoke(self.event("model 2"))
+        self.assertIn("gpt-6.2-sol", reply)
+        self.assertIn("下一条消息生效", reply)
+        ctx.provider_manager.set_provider.assert_awaited_once()
+        self.plugin._persona.return_value = Mock(provider="fixed", model=None)
+        self.assertIn("角色配置", await self.invoke(self.event("model 2")))
+
+    async def test_model_rechecks_before_write_and_reports_failed_switch(self):
+        ctx = self.plugin.context
+        provider = Mock(spec=self.entry.Provider)
+        provider.meta.return_value.id = "one"
+        ctx.get_all_providers.return_value = [provider]
+        change = AsyncMock(side_effect=OSError("private failure detail"))
+        ctx.provider_manager = Mock(set_provider=change)
+        await self.invoke(self.event("添加高级用户 " + USER))
+
+        async def revoke(_):
+            await self.invoke(self.event("移除高级用户 " + USER))
+
+        self.plugin._persona = AsyncMock(side_effect=revoke)
+        self.assertIn("权限", await self.invoke(self.event("model 1", sender=USER)))
+        change.assert_not_awaited()
+        self.plugin._persona = AsyncMock(return_value=None)
+        reply = await self.invoke(self.event("model 1"))
+        self.assertIn("/model", reply)
+        self.assertNotIn("private failure detail", reply)
+        change.assert_awaited_once()
 
     async def test_codex_command_admin_private_and_no_llm_fallback(self):
         self.plugin.data_dir = self.path.parent
@@ -162,7 +264,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         Role, Action = self.policy.Role, self.policy.Action
         self.assertEqual(
             {a for a in Action if Role.ADVANCED.allows(a)},
-            {Action.CREATE_PRIVATE_TASK, Action.SWITCH_ROLE_CARD},
+            {Action.CREATE_PRIVATE_TASK, Action.SWITCH_ROLE_CARD, Action.ADJUST_CHAT},
         )
         for action in Action:
             self.assertTrue(Role.ADMIN.allows(action))
@@ -323,8 +425,6 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_pipeline_sends_one_reply_without_agent_fallback(self):
         from types import SimpleNamespace
-        from unittest.mock import AsyncMock
-
         from astrbot.core.config.default import DEFAULT_CONFIG
         from astrbot.core.pipeline.process_stage.stage import (
             ProcessStage,

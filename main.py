@@ -10,6 +10,7 @@ from astrbot.api.provider import Provider, ProviderRequest
 from astrbot.api.star import Context, Star, StarTools
 
 from .chat_effort import ChatEffort
+from .chat_models import handle_model
 from .codex_commands import handle_codex
 from .permission_commands import handle_command
 from .permissions import Permissions
@@ -77,19 +78,40 @@ class QbotPlugin(Star):
             text = "开发请求未确认，请先用 /codex 状态 查询。"
         return event.plain_result(text).use_t2i(False).use_markdown(False)
 
-    @filter.permission_type(filter.PermissionType.ADMIN)
+    @filter.command("model")
+    async def model_command(self, event: AstrMessageEvent) -> MessageEventResult:
+        """高级用户和管理员可查看或切换当前会话的聊天模型。"""
+        return await self._chat_setting_reply(event, "model")
+
     @filter.command("effort")
     async def effort_command(self, event: AstrMessageEvent) -> MessageEventResult:
-        """查看当前会话的思考等级，指定档位或用 default 恢复默认。"""
+        """高级用户和管理员可查看、设置或重置当前会话的思考等级。"""
+        return await self._chat_setting_reply(event, "effort")
+
+    async def _chat_setting_reply(
+        self, event: AstrMessageEvent, command: str
+    ) -> MessageEventResult:
         event.should_call_llm(True)
         try:
-            if self.permissions.can_set_effort(event):
-                text = await self.effort.command(event, await self._persona(event))
+            if not self.permissions.can_adjust_chat(event):
+                text = f"仅高级用户和管理员可使用 /{command}。"
             else:
-                text = "仅 AstrBot 管理员可使用 /effort。"
+                origin = event.unified_msg_origin
+                sender = event.get_sender_id()
+                role = await self._persona(event)
+                if (
+                    event.unified_msg_origin != origin
+                    or event.get_sender_id() != sender
+                    or not self.permissions.can_adjust_chat(event)
+                ):
+                    text = "会话或权限已变化，请重新操作。"
+                elif command == "model":
+                    text = await handle_model(self.context, event, role)
+                else:
+                    text = await self.effort.command(event, role)
         except Exception as exc:
-            self.logger.error("Qbot 思考等级操作失败（%s）。", type(exc).__name__)
-            text = "无法确认思考等级，请稍后用 /effort 查询。"
+            self.logger.error("Qbot /%s 操作失败（%s）。", command, type(exc).__name__)
+            text = f"无法确认操作结果，请稍后用 /{command} 查询。"
         return event.plain_result(text).use_t2i(False).use_markdown(False)
 
     @filter.on_llm_request(priority=-110)
