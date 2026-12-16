@@ -38,6 +38,7 @@ class PublishRolesTest(unittest.TestCase):
         for script in (ROOT / "scripts").glob("*.py"):
             shutil.copy(script, scripts)
         shutil.copy(ROOT / "persona.py", self.repo)
+        shutil.copy(ROOT / "role_access.py", self.repo)
         self.manifest = scripts / "plugin-files.txt"
         self.base = [
             line
@@ -219,3 +220,49 @@ class PublishRolesTest(unittest.TestCase):
         prompt.write_text("manual edit")
         self.assertNotEqual(install("--apply"), 0)
         self.assertEqual(prompt.read_text(), "manual edit")
+
+    def test_access_manifest_stays_local_and_invalid_changes_are_rejected(self):
+        dest = self.source.parent / "plugin-data"
+        dest.mkdir()
+        access = self.source / "access.toml"
+        policy = '[roles.museum]\nenabled=true\nvisibility="private"\nplatforms=["telegram"]\nusers=["demo:not-for-export"]'
+        access.write_text(policy)
+        self.publish()
+        self.assertFalse((self.repo / "access.toml").exists())
+        self.assertNotIn("access.toml", self.manifest.read_text())
+        self.assertFalse(
+            any(b"not-for-export" in v for v in snapshot(self.repo).values())
+        )
+        cli = [
+            sys.executable,
+            "-B",
+            "scripts/install_roles.py",
+            str(self.source),
+            str(dest),
+            "--apply",
+        ]
+        subprocess.run(
+            cli, cwd=self.repo, env=self.env, capture_output=True, check=True
+        )
+        installed = dest / "library/access.toml"
+        self.assertEqual(installed.read_text(), policy)
+        for bad in (
+            policy.replace("private", "public"),
+            policy.replace("private", "unknown"),
+            policy.replace("true", '"true"'),
+            policy.replace("demo:", ""),
+            policy.replace("platforms", "platform"),
+            policy.replace('["telegram"]', "[]"),
+            policy.replace("users", "groups"),
+        ):
+            access.write_text(bad)
+            result = subprocess.run(
+                cli, cwd=self.repo, env=self.env, capture_output=True
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(installed.read_text(), policy)
+        access.unlink()
+        access.symlink_to(self.plan)
+        result = subprocess.run(cli, cwd=self.repo, env=self.env, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(installed.read_text(), policy)

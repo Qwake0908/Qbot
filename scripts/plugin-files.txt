@@ -10,6 +10,7 @@ qq_group_scene.py
 qq_replies.py
 reading_card.py
 reply_policy.py
+role_access.py
 role_sessions.py
 role_tools.py
 roles/assistant/prompts/help.md

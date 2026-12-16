@@ -167,6 +167,9 @@ class RoleSessionTest(unittest.IsolatedAsyncioTestCase):
         plugin.put_kv_data = self.star.put_kv_data
         folder = self.data / "library/roles/museum"
         (folder / "prompts").mkdir(parents=True)
+        (self.data / "library/access.toml").write_text(
+            '[roles.museum]\nenabled=true\nvisibility="public"\nplatforms=["qq"]'
+        )
         (folder / "resources").mkdir()
         (folder / "prompts/intro.md").write_text("Silent gallery")
         (folder / "resources/map.md").write_text("East wing")

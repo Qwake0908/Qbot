@@ -7,6 +7,8 @@ from astrbot.api import AstrBotConfig
 from astrbot.api.event import AstrMessageEvent
 from astrbot.api.platform import MessageType
 
+from .role_access import Audience
+
 
 class Action(Enum):
     CREATE_PRIVATE_TASK = auto()
@@ -70,6 +72,32 @@ class Permissions:
         if sender in self.members(platform):
             return Role.ADVANCED
         return Role.MEMBER
+
+    def audience(self, event: AstrMessageEvent) -> Audience:
+        """Keep platform type, bot instance and trusted chat identity separate."""
+        if not isinstance(event, AstrMessageEvent):
+            return Audience("")
+        platform = event.get_platform_name()
+        if platform in ("qq_official", "qq_official_webhook"):
+            platform = "qq"
+        # Agent wakeups may inherit the sender and even admin privileges.
+        if getattr(event, "source", None) is not None or event.event_kind != "message":
+            return Audience(platform)
+        rank = self.role(event)
+        if rank is None:
+            return Audience(platform)
+        instance = event.get_platform_id()
+        group = event.get_group_id()
+        if event.get_message_type() == MessageType.GROUP_MESSAGE:
+            if isinstance(group, str) and group and group.strip() == group:
+                return Audience(platform, group=f"{instance}:{group}")
+        elif not group:
+            return Audience(
+                platform,
+                user=f"{instance}:{event.get_sender_id()}",
+                admin=rank is Role.ADMIN,
+            )
+        return Audience(platform)
 
     def can_switch_role(self, event: AstrMessageEvent) -> bool:
         """Only a human administrator can change a shared group role."""

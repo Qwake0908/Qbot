@@ -11,7 +11,7 @@ from astrbot.api.star import Context, Star, StarTools
 
 from .permission_commands import handle_command
 from .permissions import Permissions
-from .persona import Persona, resolve_role
+from .persona import Persona, resolve_role, role_label, visible_roles
 from .private_tasks import PrivateTaskTool
 from .qq_group_scene import QQGroupScenes
 from .qq_replies import PLATFORMS, QQReplies
@@ -90,6 +90,47 @@ class QbotPlugin(Star):
         ):
             raise ValueError("Unavailable role provider")
 
+    @filter.command("角色列表")
+    async def list_roles(self, event: AstrMessageEvent) -> MessageEventResult:
+        """查看当前会话可见的角色，可指定页码。"""
+        event.should_call_llm(True)
+        parts = event.get_message_str().split()
+        text = "用法：/角色列表 或 /角色列表 页码"
+        if len(parts) == 1 or (
+            len(parts) == 2
+            and parts[1].isascii()
+            and parts[1].isdigit()
+            and len(parts[1]) <= 5
+        ):
+            page = int(parts[1]) if len(parts) == 2 else 1
+            try:
+                labels = await asyncio.to_thread(
+                    visible_roles, self.data_dir, self.permissions.audience(event)
+                )
+                pages = [""]
+                for label in labels:
+                    if len(pages[-1]) + len(label) > 170:
+                        pages.append("")
+                    pages[-1] += "\n" + label
+                if not labels:
+                    text = "当前会话暂无可用角色。"
+                elif 1 <= page <= len(pages):
+                    text = f"可用角色（{page}/{len(pages)}）{pages[page - 1]}"
+                else:
+                    text = f"角色列表共 {len(pages)} 页。"
+            except (OSError, ValueError, RecursionError):
+                self.logger.warning("Qbot 角色列表读取失败。")
+                text = "暂时无法读取角色列表。"
+        return event.plain_result(text).use_t2i(False).use_markdown(False)
+
+    @filter.command("当前角色")
+    async def current_role(self, event: AstrMessageEvent) -> MessageEventResult:
+        """查看本次实际生效的角色。"""
+        event.should_call_llm(True)
+        role = await self._persona(event)
+        text = f"当前角色为 {role_label(role)}。" if role else "当前会话暂无可用角色。"
+        return event.plain_result(text).use_t2i(False).use_markdown(False)
+
     @filter.command("切换角色")
     async def switch_role(self, event: AstrMessageEvent) -> MessageEventResult:
         """切换当前会话的角色，使用“默认”恢复默认角色。"""
@@ -98,7 +139,13 @@ class QbotPlugin(Star):
         text = "用法：/切换角色 角色标识，或 /切换角色 默认"
 
         async def validate(role_id: str | None) -> None:
-            role = await asyncio.to_thread(resolve_role, self.data_dir, role_id)
+            role = await asyncio.to_thread(
+                resolve_role,
+                self.data_dir,
+                role_id,
+                audience=self.permissions.audience(event),
+                strict=True,
+            )
             self._check_provider(role)
 
         if len(parts) == 2:
@@ -142,7 +189,12 @@ class QbotPlugin(Star):
             return self._personas[event]
         try:
             selected = await self.roles.selected(event)
-            role = await asyncio.to_thread(resolve_role, self.data_dir, selected)
+            role = await asyncio.to_thread(
+                resolve_role,
+                self.data_dir,
+                selected,
+                audience=self.permissions.audience(event),
+            )
         except (OSError, ValueError, RecursionError):
             # Parsing exceptions can contain private paths or source lines.
             self.logger.warning("Qbot 人设读取失败，本次请求保留原有提示词。")

@@ -15,6 +15,7 @@ from persona import (  # noqa: E402
     _directory,
     _read,
     _valid_name,
+    read_access,
     read_card,
     read_config,
     read_resource,
@@ -27,12 +28,14 @@ STAMP = ".qbot-library"
 def snapshot(source, output):
     with _directory(source) as root:
         read_config(root)
-        try:
-            config = _read(root, "config.toml", 16384)
-        except FileNotFoundError:
-            config = None
-        if config is not None:
-            (output / "config.toml").write_bytes(config)
+        for name, limit in (("config.toml", 16384), ("access.toml", 65536)):
+            try:
+                raw = _read(root, name, limit)
+            except FileNotFoundError:
+                continue
+            (output / name).write_bytes(raw)
+        with _directory(output) as stage:
+            read_access(stage)
         with _directory("roles", root) as roles:
             for role_id in os.listdir(roles):
                 if not _valid_name(role_id):

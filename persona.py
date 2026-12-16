@@ -8,7 +8,14 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-_NAME = re.compile(r"[a-z][a-z0-9_-]{0,63}")
+# The publisher and installer also import this module outside AstrBot.
+if __package__:
+    from .role_access import Audience, Rule, parse_access
+    from .role_access import valid_name as _valid_name
+else:
+    from role_access import Audience, Rule, parse_access
+    from role_access import valid_name as _valid_name
+
 _MAX_PROFILE_BYTES = 64 * 1024
 _MAX_MODULES = 16
 
@@ -35,10 +42,6 @@ def _read(directory: int, name: str, limit: int) -> bytes:
     return data
 
 
-def _valid_name(value: object) -> bool:
-    return isinstance(value, str) and _NAME.fullmatch(value) is not None
-
-
 @dataclass(frozen=True)
 class Persona:
     prompt: str = field(repr=False)
@@ -50,6 +53,7 @@ class Persona:
     resources: tuple[str, ...] = ()
     source: Path | None = field(default=None, repr=False)
     role_id: str = ""
+    display_name: str = ""
 
 
 def _qq_reply_policy(folder: int, role_id: str) -> bool | None:
@@ -243,34 +247,89 @@ def _load_card(root: Path, base: int, role_id: str, config: dict) -> Persona | N
         resources=tuple(card.get("resources", ())),
         source=root,
         role_id=role_id,
+        display_name=card.get("name", ""),
     )
 
 
-def resolve_role(
-    data_dir: Path, selected: str | None = None, *, bundled: Path = _BUNDLED
-) -> Persona:
-    local = data_dir / "library"
-    if selected is not None and not _valid_name(selected):
-        raise ValueError("Invalid role ID")
+def read_access(folder: int) -> dict[str, Rule]:
+    try:
+        raw = _read(folder, "access.toml", 65536)
+    except FileNotFoundError:
+        return {}
+    return parse_access(raw)
+
+
+@contextmanager
+def _library(data_dir: Path):
+    # Pin settings, access rules and cards to the same installed snapshot.
     with ExitStack() as stack:
         try:
-            folder = stack.enter_context(_directory(local))
+            base = stack.enter_context(_directory(data_dir / "library"))
         except FileNotFoundError:
-            # Sites upgrading from 0.5 can keep their active.toml unchanged.
-            if selected is None:
-                legacy = load_persona(data_dir)
-                if legacy is not None:
-                    return legacy
-            config = {}
-            role_id = selected or "assistant"
+            yield None, {}, {}
         else:
-            config = read_config(folder)
-            role_id = selected or config.get("default_role", "assistant")
-            role = _load_card(local, folder, role_id, config)
+            yield base, read_config(base), read_access(base)
+
+
+def _allowed(role_id: str, rules: dict[str, Rule], audience: Audience) -> bool:
+    rule = rules.get(role_id)
+    # Only the default assistant ships enabled on an unconfigured installation.
+    return role_id == "assistant" if rule is None else rule.allows(audience)
+
+
+def _find_card(data_dir, base, bundled, role_id, config):
+    if base is not None:
+        role = _load_card(data_dir / "library", base, role_id, config)
+        if role is not None:
+            return role
+    with _directory(bundled) as folder:
+        return _load_card(bundled, folder, role_id, config)
+
+
+def resolve_role(
+    data_dir: Path,
+    selected: str | None = None,
+    *,
+    bundled: Path = _BUNDLED,
+    audience: Audience | None = None,
+    strict: bool = False,
+) -> Persona:
+    """Check before opening a card. Offline installation validates all cards."""
+    if selected is not None and not _valid_name(selected):
+        raise ValueError("Invalid role ID")
+    with _library(data_dir) as (base, config, rules):
+        if base is None and selected is None:
+            legacy = load_persona(data_dir)
+            if legacy is not None:
+                return legacy
+        default = config.get("default_role", "assistant")
+        choices = [selected or default]
+        if audience is not None and not (strict and selected):
+            choices.extend([default, "assistant"])
+        for role_id in dict.fromkeys(choices):
+            if audience is not None and not _allowed(role_id, rules, audience):
+                continue
+            role = _find_card(data_dir, base, bundled, role_id, config)
             if role is not None:
                 return role
-    with _directory(bundled) as folder:
-        role = _load_card(bundled, folder, role_id, config)
-    if role is None:
-        raise ValueError("Unknown role")
-    return role
+    raise ValueError("Role unavailable")
+
+
+def visible_roles(data_dir: Path, audience: Audience) -> list[str]:
+    with _library(data_dir) as (base, config, rules):
+        entries = []
+        for role_id in sorted({"assistant", *rules}):
+            if not _allowed(role_id, rules, audience):
+                continue
+            role = _find_card(data_dir, base, _BUNDLED, role_id, config)
+            if role is not None:
+                entries.append(role_label(role))
+        return entries
+
+
+def role_label(role: Persona) -> str:
+    if not role.role_id:
+        return "默认角色"
+    if role.display_name and role.display_name != role.role_id:
+        return f"{role.role_id}（{role.display_name}）"
+    return role.role_id

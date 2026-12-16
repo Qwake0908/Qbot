@@ -59,11 +59,13 @@ class RoleSessions:
         if role_id is not None and not _valid_name(role_id):
             raise ValueError("Invalid role ID")
 
+        audience = self.permissions.audience(event)
         sender = event.get_sender_id()
         await validate(role_id)
         if (
             key != _session_key(event)
             or sender != event.get_sender_id()
+            or audience != self.permissions.audience(event)
             or not self.permissions.can_switch_role(event)
         ):
             return "会话或权限已变化，未切换角色。"
