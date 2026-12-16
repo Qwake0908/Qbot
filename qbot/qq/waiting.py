@@ -9,7 +9,7 @@ from astrbot.api.message_components import Plain
 
 from .replies import PLATFORMS
 
-WAIT_SECONDS = 30
+WAIT_SECONDS = 180
 WAIT_NOTICE = "还在处理这个问题，请稍候，不用重复发送。"
 TIMEOUT_NOTICE = "这次回答超时了。请稍后重试，或把问题拆成几步。"
 _TIMEOUT = re.compile(r"timeout|timed out|超时|\b(?:408|504)\b", re.I)

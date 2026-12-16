@@ -78,9 +78,10 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
             event = self.event(platform, Plain("正常回答"))
             event.send = AsyncMock()
             await self.plugin.prepare_qq_reply(event)
-            with patch(f"{self.entry.__package__}.qbot.qq.waiting.WAIT_SECONDS", 0):
+            with patch("asyncio.sleep", new_callable=AsyncMock) as delay:
                 await self.plugin.start_qq_wait(event, ctx)
                 await asyncio.wait_for(self.plugin.qq_waiting.pending[event], 1)
+                delay.assert_awaited_once_with(180)
                 await self.plugin.start_qq_wait(event, ctx)
                 await self.plugin.finish_qq_wait(event, ctx, None)
             event.send.assert_awaited_once()

@@ -49,6 +49,9 @@ class CardTest(unittest.IsolatedAsyncioTestCase):
                 footer: document.querySelector("footer").textContent,
                 label: document.querySelector("aside").textContent,
                 theme: document.body.className,
+                fontSize: getComputedStyle(document.body).fontSize,
+                lineHeight: getComputedStyle(document.body).lineHeight,
+                padding: getComputedStyle(document.body).paddingLeft,
                 math: document.querySelectorAll(".tex .katex").length,
                 display: document.querySelectorAll(".katex-display").length,
                 failures: [...document.querySelectorAll(".literal")].map(t => t.textContent),
@@ -71,6 +74,9 @@ class CardTest(unittest.IsolatedAsyncioTestCase):
 > 本周开放 **两场** 活动
 
 ## 参观须知
+
+两场活动均从东园入口出发。请提前十分钟到达集合点，遇雨请查看当天的活动公告。
+
 1. [公告](https://example.org/info)
 2. ![说明图](https://example.org/never-fetch.jpg)
 
@@ -155,6 +161,13 @@ from math import pi
                 self.assertTrue(png.startswith(b"\x89PNG"))
                 frame = self.frames[-1]
                 self.assertEqual(frame["theme"], theme)
+                if theme == "paper":
+                    self.assertEqual(frame["fontSize"], "40px")
+                    self.assertEqual(frame["lineHeight"], "58.8px")
+                    self.assertEqual(frame["padding"], "48px")
+                else:
+                    self.assertEqual(frame["fontSize"], "42px")
+                    self.assertEqual(frame["padding"], "64px")
                 self.assertEqual(frame["math"], 4)
                 self.assertEqual(frame["display"], 2)
                 self.assertEqual(frame["failures"], [r"\notAnEquation"])

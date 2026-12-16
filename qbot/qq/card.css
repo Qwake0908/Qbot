@@ -120,29 +120,43 @@ body.paper {
   --accent: #9c3a24; --hint: #f3e7d1; --line: #d5b994; --rule: #b98752;
   --code: #f5ead6; --keyword: #6d4a8f; --number: #22645d;
   --heading: var(--serif); --body: var(--serif);
-  padding: 0 70px;
+  padding: 0 48px; font-size: 40px; line-height: 1.47;
 }
-.paper header { height: 158px; }
+.paper header { height: 98px; }
 .paper header::after { height: 5px; border-block: 2px solid var(--accent); background: none; }
-.paper .brand { font: 700 49px/1 var(--serif); color: var(--accent); }
+.paper .brand { font: 700 42px/1 var(--serif); color: var(--accent); }
 .paper .brand i { display: none; }
-.paper aside { font-family: var(--serif); }
-.paper header svg { position: absolute; left: 50%; transform: translateX(-50%); stroke: var(--accent); }
-.paper h1 { text-align: center; font-size: 63px; }
-.paper blockquote {
-  text-align: center; background: none; padding: 0 12px 9px; border: none;
-  font: 39px/1.62 var(--serif); color: var(--muted);
+.paper aside { font: 700 29px/1 var(--serif); letter-spacing: 3px; }
+.paper header svg {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  width: 198.94px; stroke: var(--accent);
 }
-.paper h2 { color: var(--accent); }
+.paper main { margin-top: 22px; }
+.paper :is(h1,h2,h3,h4,h5,h6) { line-height: 1.32; }
+.paper h1 { text-align: center; font-size: 55px; margin-bottom: 14px; }
+.paper h2 { color: var(--accent); font-size: 44px; margin: 26px 0 11px; }
 .paper h2::before {
-  width: 22px; height: 22px; border-radius: 2px; transform: rotate(45deg);
-  background: var(--accent); vertical-align: 0.14em;
+  width: 0.395em; height: 0.395em; margin-right: 0.4em; vertical-align: 0.17em;
+  border-radius: 2px; transform: rotate(45deg); background: var(--accent);
 }
+.paper :is(h3,h4,h5,h6) { font-size: 41px; margin: 20px 0 11px; }
+.paper :where(p,ol,ul,table,pre) { margin-block: 11px; }
+.paper :where(ol,ul) { padding-left: 1.32em; }
+.paper li { padding-left: 0.045em; }
+.paper blockquote {
+  text-align: center; background: none; margin: 14px 0; padding: 0 10px; border: none;
+  font: 37px/1.47 var(--serif); color: var(--muted);
+}
+.paper article > :first-child { margin-top: 0; }
+.paper article > :last-child { margin-bottom: 0; }
 .paper .tex.display {
   background: transparent; border-block: 2px solid var(--line);
-  border-radius: 0; padding: 32px 12px;
+  border-radius: 0; margin: 14px 0; padding: 15px 12px;
 }
+.paper .tex.display .katex { font-size: 1.19em; }
+.paper .tex.inline .katex { font-size: 1.06em; }
 .paper pre { border: 2px solid var(--line); border-radius: 2px; }
+.paper footer { height: 68px; padding-top: 4px; }
 .paper footer i { border-radius: 0; box-shadow: none; transform: rotate(45deg); width: 14px; height: 14px; }
 
 /* Night reading. */
