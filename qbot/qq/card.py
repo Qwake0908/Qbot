@@ -7,6 +7,8 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from .illustrations import resolve
+
 WIDTH, MAX_HEIGHT = 1000, 7680
 MAX_CHARS, MAX_PAGES = 16000, 4
 DEFAULT_THEME = "paper"
@@ -34,12 +36,12 @@ def _assets():
     )
 
 
-def _document(markdown: str, news: bool, theme: str):
+def _document(markdown: str, news: bool, theme: str, pictures: list[str] | None):
     from .markup import render_markdown
 
     if theme not in THEMES:
         raise ValueError("Unknown card theme")
-    body = render_markdown(markdown[:MAX_CHARS])
+    body = render_markdown(markdown[:MAX_CHARS], pictures)
     if not body.strip():
         raise ValueError("Empty Markdown document")
     css, katex, layout = _assets()
@@ -47,7 +49,7 @@ def _document(markdown: str, news: bool, theme: str):
     html = f"""<!doctype html>
 <html lang="zh-CN"><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy"
- content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'">
+ content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'">
 <style>{css}</style>
 <body class="{theme}">
 <header>
@@ -90,10 +92,13 @@ class CardRenderer:
                     self._driver = None
 
     async def render(
-        self, text: str, news: bool = False, theme: str = DEFAULT_THEME
+        self, text: str, news: bool = False, theme: str = DEFAULT_THEME,
+        *, sources: dict[str, str] | None = None,
     ) -> list[bytes]:
         async with asyncio.timeout(25), self._slots:
-            html, katex, layout = await asyncio.to_thread(_document, text, news, theme)
+            pictures = [] if sources is not None else None
+            html, katex, layout = await asyncio.to_thread(_document, text, news, theme, pictures)
+            images = await resolve(pictures, sources) if pictures else []
             browser = await self._connect()
             page = await browser.new_page(
                 viewport={"width": WIDTH, "height": 1600},
@@ -111,6 +116,7 @@ class CardRenderer:
                     {
                         "height": MAX_HEIGHT,
                         "limit": MAX_PAGES,
+                        "images": images,
                         "truncated": len(text) > MAX_CHARS,
                     },
                 )

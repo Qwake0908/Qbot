@@ -6,7 +6,7 @@ from weakref import WeakKeyDictionary, ref
 from astrbot.api import AstrBotConfig, FunctionTool, ToolSet
 from astrbot.api.event import AstrMessageEvent, MessageEventResult, filter
 from astrbot.api.platform import MessageType
-from astrbot.api.provider import Provider, ProviderRequest
+from astrbot.api.provider import LLMResponse, Provider, ProviderRequest
 from astrbot.api.star import Context, Star, StarTools
 
 from .qbot.chat.effort import ChatEffort
@@ -348,6 +348,12 @@ class QbotPlugin(Star):
         current = req.system_prompt or ""
         if GUIDE not in current:
             req.system_prompt = f"{current}\n\n{GUIDE}" if current else GUIDE
+
+    @filter.on_llm_response()
+    async def collect_qq_images(self, event: AstrMessageEvent, response: LLMResponse) -> None:
+        """Keep model image parts available until the final QQ reply is rendered."""
+        if event.get_platform_name() in PLATFORMS and await self._policy_enabled(event):
+            self.qq_replies.collect_images(event, response)
 
     @filter.on_agent_begin()
     async def start_qq_wait(self, event: AstrMessageEvent, run_context) -> None:

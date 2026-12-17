@@ -336,6 +336,61 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
         self.plugin.get_kv_data.side_effect = OSError("offline")
         self.assertEqual(await replies.themes.effective(module.destination(group)), "paper")
 
+    async def test_model_images_are_scoped_and_embedded_once(self):
+        from PIL import Image as Pillow
+        from astrbot.api.message_components import Image, Plain
+        from astrbot.api.provider import LLMResponse
+
+        data = io.BytesIO()
+        Pillow.new("RGB", (320, 180), "red").save(data, "PNG")
+        encoded = base64.b64encode(data.getvalue()).decode()
+        for mode in ("provider", "markdown", "chain"):
+            with self.subTest(mode=mode):
+                event = self.event("qq_official", Plain("前文后文"))
+                response = LLMResponse(role="assistant", result_chain=event.get_result())
+                if mode == "provider":
+                    response.raw_completion = {"choices": [{"message": {"content": [
+                        {"type": "text", "text": "前文"},
+                        {"type": "image", "b64_json": encoded},
+                        {"type": "text", "text": "后文"},
+                    ]}}]}
+                elif mode == "markdown":
+                    response.completion_text = f"前文![红色](data:image/png;base64,{encoded})后文"
+                else:
+                    response.result_chain.chain = [
+                        Plain("前文"), Image.fromBytes(data.getvalue()), Plain("后文")
+                    ]
+                await self.plugin.collect_qq_images(event, response)
+                self.assertNotIn(encoded, response.completion_text)
+                await self.plugin.format_qq_reply(event)
+                (image,) = event.get_result().chain
+                self.assertIsInstance(image, Image)
+                with Pillow.open(io.BytesIO(base64.b64decode(image.file[9:]))) as page:
+                    red, green, blue = page.convert("RGB").getpixel((500, 400))
+                    self.assertGreater(red, 230)
+                    self.assertLess(max(green, blue), 20)
+                self.assertNotIn(event, self.plugin.qq_replies._sources)
+
+    async def test_tool_mixed_image_and_standalone_attachment(self):
+        from astrbot.core.astr_agent_runtime.tools.message_tools import SendMessageToUserTool
+
+        event = self.event("qq_official")
+        self.addCleanup(event.cleanup_temporary_local_files)
+        image = {"type": "image", "url": "https://example.org/test.jpg"}
+        tool = SendMessageToUserTool()
+        single = {"messages": [image]}
+        await self.plugin.format_qq_tool(event, tool, single)
+        self.assertEqual(single["messages"], [image])
+        args = {"messages": [
+            {"type": "plain", "text": "前文"}, image, {"type": "plain", "text": "后文"},
+        ]}
+        with patch.object(self.plugin.qq_replies.renderer, "render", return_value=[b"png"]) as render:
+            await self.plugin.format_qq_tool(event, tool, args)
+        self.assertEqual(list(render.await_args.kwargs["sources"].values()), [image["url"]])
+        self.assertIn("![]", render.await_args.args[0])
+        self.assertEqual(len(args["messages"]), 1)
+        self.assertTrue(Path(args["messages"][0]["path"]).is_file())
+
     async def test_render_failure_returns_short_message(self):
         from astrbot.api.message_components import Plain
 

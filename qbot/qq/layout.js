@@ -1,4 +1,4 @@
-async ({height, limit, truncated}) => {
+async ({height, limit, truncated, images}) => {
   const main = document.querySelector("main");
   const article = document.querySelector("article");
   const footer = document.querySelector("footer");
@@ -11,6 +11,18 @@ async ({height, limit, truncated}) => {
     line.setAttribute("transform", "rotate(" + i * 15 + " 180 45)");
     wave.append(line);
   }
+  await Promise.all([...article.querySelectorAll(".picture")].map(async node => {
+    const src = images[node.dataset.picture];
+    if (!src) return;
+    const img = new Image();
+    img.src = src;
+    try {
+      await img.decode();
+      node.firstElementChild.replaceWith(img);
+    } catch {
+      // Leave the fallback and caption in place.
+    }
+  }));
   // Keep invalid TeX readable and let the rest of the card render normally.
   for (const [i, node] of article.querySelectorAll(".tex").entries()) {
     const tex = node.textContent;

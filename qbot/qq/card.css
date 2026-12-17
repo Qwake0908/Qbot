@@ -140,3 +140,14 @@ body.paper {
 .paper pre { border: 2px solid var(--line); border-radius: 2px; }
 .paper footer { height: 68px; padding-top: 4px; }
 .paper footer i { border-radius: 0; box-shadow: none; transform: rotate(45deg); width: 14px; height: 14px; }
+
+.picture {
+  display: block; text-align: center; break-inside: avoid;
+  margin: 18px auto; color: var(--muted); line-height: 1.35;
+}
+.picture img {
+  display: block; width: 100%; max-height: 1180px;
+  object-fit: contain; margin: 0 auto;
+}
+.picture small { display: block; margin-top: 9px; font-size: 29px; }
+.picture small:empty { display: none; }

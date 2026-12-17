@@ -55,6 +55,11 @@ class CardTest(unittest.IsolatedAsyncioTestCase):
                 math: document.querySelectorAll(".tex .katex").length,
                 display: document.querySelectorAll(".katex-display").length,
                 failures: [...document.querySelectorAll(".literal")].map(t => t.textContent),
+                body: document.querySelector("article").innerText,
+                photos: [...document.images].map(i => [
+                    i.src.startsWith("data:image/jpeg;base64,"), i.naturalWidth,
+                    i.clientWidth, i.clientHeight
+                ]),
                 urls: document.querySelectorAll("img,script,iframe,a,object").length,
                 highlight: !!document.querySelector("pre .kn"),
                 intact: [...document.querySelectorAll(".tex")].every(
@@ -64,6 +69,32 @@ class CardTest(unittest.IsolatedAsyncioTestCase):
             return await original(page, *args, **kwargs)
 
         self.enterContext(patch.object(Page, "screenshot", record))
+
+    async def test_mixed_layout_keeps_order_caption_math_and_failure(self):
+        from PIL import Image
+        from qbot.qq import illustrations
+
+        data = BytesIO()
+        Image.new("RGB", (640, 320), "green").save(data, "PNG")
+        url = "https://example.org/photo.png"
+        text = (
+            "段落一\n\n![图注 <示例>](" + url + ")\n\n段落二 $x^2$\n\n"
+            "![缺图](https://example.org/missing)\n\n![](" + url + ")\n\n段落三"
+        )
+        with patch.object(illustrations, "_download",
+                          side_effect=[data.getvalue(), TimeoutError()]) as fetch:
+            (png,) = await self.renderer.render(text, sources={})
+            self.assertEqual(fetch.await_count, 2)
+        self.assertTrue(png.startswith(b"\x89PNG"))
+        frame = self.frames[-1]
+        self.assertEqual(frame["math"], 1)
+        self.assertEqual(frame["photos"], [[True, 640, 904, 452]] * 2)
+        body = frame["body"]
+        self.assertIn("〔图片不可用〕", body)
+        self.assertLess(body.index("段落一"), body.index("图注 <示例>"))
+        self.assertLess(body.index("图注 <示例>"), body.index("段落二"))
+        self.assertLess(body.index("缺图"), body.index("段落三"))
+        self.assertNotIn("https:", body)
 
     async def test_fixed_markdown_is_offline(self):
         from PIL import Image

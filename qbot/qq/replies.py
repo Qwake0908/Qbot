@@ -3,6 +3,7 @@
 import asyncio
 import tempfile
 from pathlib import Path
+from weakref import WeakKeyDictionary
 
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, ResultContentType
@@ -10,6 +11,7 @@ from astrbot.api.message_components import Image, Plain
 from astrbot.api.star import Star, StarTools
 
 from .card import CardRenderer
+from .illustrations import compact, model_text, reference
 from .policy import is_news, needs_card, preview
 from .themes import PLATFORMS, CardThemes, destination
 
@@ -42,15 +44,62 @@ async def _temporary_image(event: AstrMessageEvent, png: bytes) -> str:
     return path
 
 
+def _interleave(parts, sources, *, tool=False):
+    """Only fold images between text segments. Keep standalone attachments intact."""
+    def is_text(part):
+        if tool:
+            return isinstance(part, dict) and str(part.get("type")).lower() == "plain"
+        return isinstance(part, Plain)
+
+    positions = [i for i, part in enumerate(parts) if is_text(part)]
+    if len(positions) < 2:
+        return parts
+    result = list(parts)
+    for i in range(positions[0] + 1, positions[-1]):
+        part = parts[i]
+        if tool:
+            if not isinstance(part, dict) or part.get("type") != "image" or part.get("path"):
+                continue
+            src = part.get("url")
+        elif isinstance(part, Image):
+            src = part.file or part.url
+        else:
+            continue
+        if not isinstance(src, str):
+            continue
+        if src.startswith("base64://"):
+            src = "data:image/png;base64," + src[9:]
+        if src.startswith(("https://", "data:image/")):
+            text = f"\n\n![]({reference(src, sources)})\n\n"
+            result[i] = {"type": "plain", "text": text} if tool else Plain(text)
+    return result
+
+
 class QQReplies:
     def __init__(self, star: Star, theme: str | None = None):
         self.context = star.context
         self.themes = CardThemes(star, theme)
         self.renderer = CardRenderer()
+        self._sources = WeakKeyDictionary()
 
-    async def _render(self, text, question, target):
+    def collect_images(self, event, response) -> None:
+        self._sources.pop(event, None)
+        if not response or not response.result_chain or any(
+            not isinstance(part, Plain) for part in response.result_chain.chain
+        ):
+            return
+        sources = {}
+        text = response.completion_text
+        updated = model_text(text, response.raw_completion, sources)
+        if updated != text:
+            response.completion_text = updated
+            self._sources[event] = sources
+
+    async def _render(self, text, question, target, sources):
         theme = await self.themes.effective(target)
-        return await self.renderer.render(text, is_news(text, question), theme)
+        return await self.renderer.render(
+            text, is_news(text, question), theme, sources=sources
+        )
 
     async def decorate(self, event: AstrMessageEvent) -> None:
         result = event.get_result()
@@ -63,7 +112,9 @@ class QQReplies:
             return
         result.use_t2i(False)
         event.set_extra("enable_reasoning", False)
-        texts = [part.text for part in result.chain if isinstance(part, Plain)]
+        sources = self._sources.pop(event, {})
+        chain = _interleave(result.chain, sources) if result.is_llm_result() else result.chain
+        texts = [part.text for part in chain if isinstance(part, Plain)]
         if not texts:
             return
         try:
@@ -73,22 +124,22 @@ class QQReplies:
         except Exception:
             logger.warning("Qbot 无法读取回复前缀，按正文计数。")
             prefix = ""
-        text = "".join(texts)
+        text = compact("".join(texts), sources)
         question = event.get_message_str() or ""
         if not needs_card(text, question, prefix=prefix):
             return
         # Never let an interrupted render fall through to AstrBot's long-text path.
-        others = [part for part in result.chain if not isinstance(part, Plain)]
-        index = next(
-            i for i, part in enumerate(result.chain) if isinstance(part, Plain)
-        )
+        others = [part for part in chain if not isinstance(part, Plain)]
+        index = next(i for i, part in enumerate(chain) if isinstance(part, Plain))
         result.chain = [
             *others[:index],
             Plain(preview(text, prefix=prefix)),
             *others[index:],
         ]
         try:
-            pages = await self._render(text, question, destination(event))
+            pages = await self._render(
+                text, question, destination(event), sources if result.is_llm_result() else None
+            )
             raw = getattr(event.message_obj, "raw_message", None)
             if getattr(raw, "channel_id", None) or getattr(raw, "guild_id", None):
                 # The QQ channel API requires a local file, unlike groups and C2C.
@@ -117,7 +168,8 @@ class QQReplies:
                 return
         texts, others = [], []
         index = None
-        for msg in messages:
+        sources = {}
+        for msg in _interleave(messages, sources, tool=True):
             if not isinstance(msg, dict):
                 return
             kind = str(msg.get("type", "")).lower()
@@ -136,13 +188,13 @@ class QQReplies:
                 msg = {key: value for key, value in msg.items() if key != "text"}
             others.append(msg)
         question = event.get_message_str() or ""
-        text = "".join(texts)
+        text = compact("".join(texts), sources)
         if index is None or not needs_card(text, question):
             return
         fallback = {"type": "plain", "text": preview(text)}
         args["messages"] = [*others[:index], fallback, *others[index:]]
         try:
-            pages = await self._render(text, question, target)
+            pages = await self._render(text, question, target, sources)
             images = [
                 {"type": "image", "path": await _temporary_image(event, data)}
                 for data in pages

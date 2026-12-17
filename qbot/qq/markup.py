@@ -9,6 +9,7 @@ from pygments.formatters import HtmlFormatter
 from pygments.lexers import get_lexer_by_name
 from pygments.util import ClassNotFound
 
+from .illustrations import MAX_IMAGES
 from .mathtext import math_plugin
 
 
@@ -52,7 +53,27 @@ def _code(tokens, index, *_):
     return f'<pre>{label}<code>{body}</code></pre>\n'
 
 
-def render_markdown(text: str) -> str:
+def _image(tokens, index, options, env):
+    token = tokens[index]
+    caption = escape(token.content.strip())
+    urls = env.get("pictures")
+    if urls is None:
+        return caption or "〔图片〕"
+    src = token.attrGet("src") or ""
+    if not src.startswith(("https://", "qbot-image:", "data:image/")):
+        return "〔图片不可用〕" + caption
+    if env.get("picture_count", 0) >= MAX_IMAGES:
+        return "〔配图已省略〕" + caption
+    env["picture_count"] = env.get("picture_count", 0) + 1
+    if src not in urls:
+        urls.append(src)
+    return (
+        f'<span class="picture" data-picture="{urls.index(src)}">'
+        f'<span>〔图片不可用〕</span><small>{caption}</small></span>'
+    )
+
+
+def render_markdown(text: str, pictures: list[str] | None = None) -> str:
     md = MarkdownIt("commonmark", {"html": False, "breaks": True})
     md.enable("table").use(math_plugin)
     md.renderer.rules.update(
@@ -60,8 +81,8 @@ def render_markdown(text: str) -> str:
         math_block=_formula,
         link_open=_link,
         link_close=_end_link,
-        image=lambda tokens, i, *_: escape(tokens[i].content or "〔图片〕"),
+        image=_image,
         fence=_code,
         code_block=_code,
     )
-    return md.render(text)
+    return md.render(text, {"pictures": pictures})
