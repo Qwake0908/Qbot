@@ -127,6 +127,37 @@ class PackageTest(unittest.TestCase):
             for name, content in files.items():
                 self.assertEqual(z.read(name), content.encode())
 
+    def test_font_bundle_checks_tag_and_excludes_unlisted_files(self):
+        import hashlib
+        import os
+        from unittest.mock import patch
+
+        fonts = self.root / "fonts"
+        fonts.mkdir()
+        manifest = self.root / "scripts/qq-fonts.sha256"
+        names = ["fs.ttf", "fz.ttf", "kai.ttf"]
+        for name in [*names, "extra.ttf"]:
+            (fonts / name).write_bytes(name.encode())
+        manifest.write_text("".join(
+            f"{hashlib.sha256(name.encode()).hexdigest()}  {name}\n" for name in names
+        ))
+        self.git("add", "scripts/qq-fonts.sha256")
+        self.git("commit", "-qm", "font manifest")
+        self.git("tag", "-a", "v1.0.0", "-m", "release")
+        manifest.write_text("uncommitted")
+        with patch.dict(os.environ, QBOT_FONT_DIR=str(fonts)):
+            result = self.package("v1.0.0")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            bundle = self.root / "dist/v1.0.0/with-fonts/astrbot_plugin_qbot.zip"
+            with zipfile.ZipFile(bundle) as archive:
+                self.assertCountEqual(archive.namelist(), [
+                    *self.base_manifest.splitlines(), *("qbot/qq/fonts/" + n for n in names)
+                ])
+            (fonts / "fs.ttf").write_bytes(b"changed")
+            self.assertNotEqual(self.package("v1.0.0").returncode, 0)
+            with zipfile.ZipFile(bundle) as archive:
+                self.assertEqual(archive.read("qbot/qq/fonts/fs.ttf"), b"fs.ttf")
+
     def test_root_modules_only_allowed_for_legacy_rollbacks(self):
         (self.root / "permissions.py").write_text("legacy")
         for version in ("0.12.0", "0.13.0", "0.14.0", "1.0.0"):

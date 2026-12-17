@@ -11,8 +11,8 @@ from .illustrations import resolve
 
 WIDTH, MAX_HEIGHT = 1000, 7680
 MAX_CHARS, MAX_PAGES = 16000, 4
-DEFAULT_THEME = "paper"
-THEMES = {DEFAULT_THEME: "书卷"}
+DEFAULT_THEME = "朱墨笺"
+THEMES = ("白瓷蓝", DEFAULT_THEME, "松间手记", "公文版")
 _HERE = Path(__file__).parent
 
 
@@ -54,7 +54,7 @@ def _document(markdown: str, news: bool, theme: str, pictures: list[str] | None)
 <body class="{theme}">
 <header>
   <div class="brand">Qbot</div>
-  <svg viewBox="0 0 360 90" fill="none" aria-hidden="true"></svg>
+  <span>{theme}</span>
   <aside>{label}</aside>
 </header>
 <main><article>{body}</article></main>
@@ -77,7 +77,11 @@ class CardRenderer:
             if self._driver is None:
                 self._driver = await async_playwright().start()
             if self._browser is None or not self._browser.is_connected():
-                self._browser = await self._driver.chromium.launch(timeout=10000)
+                # Fontconfig reads $XDG_DATA_HOME/fonts. Scope it to this browser.
+                env = None
+                if (_HERE / "fonts").is_dir():
+                    env = {**os.environ, "XDG_DATA_HOME": str(_HERE.resolve())}
+                self._browser = await self._driver.chromium.launch(timeout=10000, env=env)
             return self._browser
 
     async def close(self):

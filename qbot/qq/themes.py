@@ -64,11 +64,11 @@ class CardThemes:
             return "无法核验当前私聊。"
         scope = "本群" if audience.group else "本私聊"
         args = event.get_message_str().split()[1:]
-        available = "、".join(THEMES.values())
+        available = "、".join(THEMES)
         can_edit = permissions.can_adjust_chat(event)
         if not args:
             saved = await self._saved(target)
-            current = THEMES[saved or self.default]
+            current = saved or self.default
             mode = "固定" if saved else "跟随默认"
             usage = "\n/长图样式 名称 或 /长图样式 默认" if can_edit else ""
             return f"{scope}长图样式为{current}（{mode}）。\n可选样式有{available}。{usage}"
@@ -76,9 +76,8 @@ class CardThemes:
             return "仅高级用户和管理员可修改长图样式。"
         if args == ["默认"]:
             await self.star.delete_kv_data(_key(target))
-            return f"{scope}长图已跟随默认样式（{THEMES[self.default]}）。"
-        for key, label in THEMES.items():
-            if args == [label] or args == [key]:
-                await self.star.put_kv_data(_key(target), key)
-                return f"{scope}长图已固定为{label}。"
+            return f"{scope}长图已跟随默认样式（{self.default}）。"
+        if len(args) == 1 and args[0] in THEMES:
+            await self.star.put_kv_data(_key(target), args[0])
+            return f"{scope}长图已固定为{args[0]}。"
         return f"可选样式有{available}。发送 /长图样式 默认 可恢复默认。"

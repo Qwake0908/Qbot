@@ -12,7 +12,6 @@ from astrbot.api.platform import MessageType
 from ..chat.effort import ChatModel
 from ..permissions import Action, Permissions, Role
 from ..roles.persona import Persona, role_label
-from ..qq.card import THEMES
 from ..qq.policy import TEXT_LIMIT
 from ..qq.themes import PLATFORMS, destination
 from ..roles.state import READ, SAVE, state_tools
@@ -203,7 +202,7 @@ async def status_text(event: AstrMessageEvent, plugin: QbotPlugin) -> str:
     lines = ["角色 " + (label if len(label) <= 68 else label[:67] + "…")]
     if role and role.qq_reply_policy and event.get_platform_name() in PLATFORMS:
         theme = await plugin.qq_replies.themes.effective(destination(event))
-        lines.append("长图样式 " + THEMES[theme])
+        lines.append("长图样式 " + theme)
     try:
         config = plugin.context.get_config(umo=origin)
         enabled = config.get("provider_settings", {}).get("enable", True)

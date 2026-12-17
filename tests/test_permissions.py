@@ -184,17 +184,17 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         self.plugin.get_kv_data = AsyncMock(side_effect=saved.get)
         self.plugin.put_kv_data = AsyncMock(side_effect=saved.__setitem__)
         self.plugin.delete_kv_data = AsyncMock(side_effect=saved.pop)
-        self.assertEqual(self.schema["qq_card_theme"]["options"], ["paper"])
+        self.assertEqual(self.schema["qq_card_theme"]["options"], ["白瓷蓝", "朱墨笺", "松间手记", "公文版"])
         for group in ("", GROUP):
             query = self.event("长图样式", sender=USER, group=group)
-            choose = self.event("长图样式 书卷", sender=USER, group=group)
+            choose = self.event("长图样式 白瓷蓝", sender=USER, group=group)
             reset = self.event("长图样式 默认", sender=USER, group=group)
             self.assertIn("跟随默认", await self.invoke(query))
             self.assertIn("仅高级用户", await self.invoke(choose))
             await self.invoke(self.event("添加高级用户 " + USER))
-            self.assertIn("固定为书卷", await self.invoke(choose))
+            self.assertIn("固定为白瓷蓝", await self.invoke(choose))
             self.assertIn("固定", await self.invoke(query))
-            self.assertEqual(list(saved.values()), ["paper"])
+            self.assertEqual(list(saved.values()), ["白瓷蓝"])
             for other in (
                 self.event("长图样式", sender=USER, platform="other", group=group),
                 self.event("长图样式", sender=USER, group=OTHER if group else GROUP),
@@ -212,13 +212,32 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("已跟随默认", await self.invoke(reset))
             self.assertFalse(saved)
 
+    async def test_qq_theme_names_and_retired_preferences(self):
+        cards = self.plugin.qq_replies.themes
+        expected = ["白瓷蓝", "朱墨笺", "松间手记", "公文版"]
+        self.assertEqual(cards.default, "朱墨笺")
+        self.assertEqual(self.schema["qq_card_theme"]["default"], cards.default)
+        self.assertEqual(type(cards)(self.plugin, "paper").default, "朱墨笺")
+        self.plugin.get_kv_data = AsyncMock(return_value="paper")
+        self.plugin.put_kv_data = AsyncMock()
+        text = await self.invoke(self.event("长图样式"))
+        self.assertIn("朱墨笺（跟随默认）", text)
+        self.assertIn("、".join(expected), text)
+        self.assertNotIn("书卷", text)
+        for name in expected:
+            result = await self.invoke(self.event("长图样式 " + name))
+            self.assertIn("固定为" + name, result)
+            self.assertEqual(self.plugin.put_kv_data.await_args.args[1], name)
+            self.plugin.get_kv_data.return_value = name
+            self.assertIn(name + "（固定）", await self.invoke(self.event("长图样式")))
+
     async def test_qq_theme_invalid_or_untrusted_commands(self):
         self.plugin.put_kv_data = AsyncMock()
         self.plugin.delete_kv_data = AsyncMock()
-        for name in ("jade", "夜航", "书卷 默认", "../unknown"):
+        for name in ("jade", "夜航", "书卷", "paper", "书卷 默认", "01", "2", "05", "10", "../unknown"):
             self.assertIn("可选样式", await self.invoke(self.event("长图样式 " + name)))
         for field in ("get_sender_id", "get_session_id", "get_platform_id", "get_group_id"):
-            event = self.event("长图样式 书卷", group=GROUP)
+            event = self.event("长图样式 白瓷蓝", group=GROUP)
             with patch.object(event, field, return_value=""):
                 self.assertIn("无法核验", await self.invoke(event))
         event = self.event("长图样式 paper")
@@ -269,7 +288,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         manager = self.status_setup()
         private = await self.invoke(self.event("状态", sender=USER))
         for expected in (
-            "assistant", "长图样式 书卷", "DeepSeek-Flash", "high", "联网搜索", "知乎热榜", "不可新建"
+            "assistant", "长图样式 朱墨笺", "DeepSeek-Flash", "high", "联网搜索", "知乎热榜", "不可新建"
         ):
             self.assertIn(expected, private)
         for hidden in ("群历史", "disabled", "audit", "private description", USER):

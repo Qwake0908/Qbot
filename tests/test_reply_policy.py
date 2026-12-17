@@ -49,6 +49,10 @@ class CardTest(unittest.IsolatedAsyncioTestCase):
                 footer: document.querySelector("footer").textContent,
                 label: document.querySelector("aside").textContent,
                 theme: document.body.className,
+                background: getComputedStyle(document.body).backgroundColor,
+                bottomVisible: document.querySelector("article").lastElementChild
+                    .getBoundingClientRect().bottom <= document.querySelector("main")
+                    .getBoundingClientRect().bottom + 1,
                 fontSize: getComputedStyle(document.body).fontSize,
                 lineHeight: getComputedStyle(document.body).lineHeight,
                 padding: getComputedStyle(document.body).paddingLeft,
@@ -88,7 +92,7 @@ class CardTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(png.startswith(b"\x89PNG"))
         frame = self.frames[-1]
         self.assertEqual(frame["math"], 1)
-        self.assertEqual(frame["photos"], [[True, 640, 904, 452]] * 2)
+        self.assertEqual(frame["photos"], [[True, 640, 900, 450]] * 2)
         body = frame["body"]
         self.assertIn("〔图片不可用〕", body)
         self.assertLess(body.index("段落一"), body.index("图注 <示例>"))
@@ -192,13 +196,19 @@ from math import pi
                 self.assertTrue(png.startswith(b"\x89PNG"))
                 frame = self.frames[-1]
                 self.assertEqual(frame["theme"], theme)
-                if theme == "paper":
-                    self.assertEqual(frame["fontSize"], "40px")
-                    self.assertEqual(frame["lineHeight"], "58.8px")
-                    self.assertEqual(frame["padding"], "48px")
-                else:
-                    self.assertEqual(frame["fontSize"], "42px")
-                    self.assertEqual(frame["padding"], "64px")
+                if theme == "公文版":
+                    self.assertEqual(frame["background"], "rgb(250, 246, 231)")
+                expected = {
+                    "白瓷蓝": ("40px", "58px", "44px"),
+                    "朱墨笺": ("40px", "60.4px", "50px"),
+                    "松间手记": ("40px", "59.6px", "49px"),
+                    "公文版": ("44px", "63.36px", "54px"),
+                }
+                self.assertTrue(frame["bottomVisible"])
+                self.assertEqual(
+                    (frame["fontSize"], frame["lineHeight"], frame["padding"]),
+                    expected[theme],
+                )
                 self.assertEqual(frame["math"], 4)
                 self.assertEqual(frame["display"], 2)
                 self.assertEqual(frame["failures"], [r"\notAnEquation"])

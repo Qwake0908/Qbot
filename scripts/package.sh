@@ -46,11 +46,42 @@ for required in main.py metadata.yaml LICENSE; do
     [[ ${seen[$required]+yes} ]] || fail "打包清单缺少 $required"
 done
 
-out="dist/$tag/astrbot_plugin_qbot.zip"
-mkdir -p "dist/$tag"
+directory="dist/$tag"
+if [[ -n ${QBOT_FONT_DIR:-} ]]; then
+    directory="$directory/with-fonts"
+fi
+out="$directory/astrbot_plugin_qbot.zip"
+mkdir -p "$directory"
 tmp=$(mktemp "dist/$tag/.package.XXXXXXXX")
 trap 'rm -f -- "$tmp"' EXIT
 TZ=UTC git --literal-pathspecs archive --format=zip "$commit" -- "${files[@]}" > "$tmp"
+if [[ -n ${QBOT_FONT_DIR:-} ]]; then
+    # Read the checksums from the same tag. Only the three approved binaries may enter.
+    python3 -I - "$tmp" "$commit" "$QBOT_FONT_DIR" <<'PY'
+import hashlib
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+archive, commit, directory = sys.argv[1:]
+manifest = subprocess.check_output(["git", "show", f"{commit}:scripts/qq-fonts.sha256"])
+entries = [line.split() for line in manifest.decode("ascii").splitlines()]
+if [name for _, name in entries] != ["fs.ttf", "fz.ttf", "kai.ttf"]:
+    raise SystemExit("公文字体清单无效")
+with zipfile.ZipFile(archive, "a") as package:
+    for digest, name in entries:
+        font = Path(directory) / name
+        if font.is_symlink() or not font.is_file() or font.stat().st_size > 16 * 1024**2:
+            raise SystemExit(f"公文字体文件无效 {name}")
+        data = font.read_bytes()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise SystemExit(f"公文字体校验失败 {name}")
+        entry = zipfile.ZipInfo("qbot/qq/fonts/" + name)
+        entry.external_attr = 0o100644 << 16
+        package.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED)
+PY
+fi
 mv -fT -- "$tmp" "$out"
 printf '%s  %s\n' "$tag" "$commit"
 sha256sum "$out"

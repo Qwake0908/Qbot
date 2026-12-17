@@ -2,70 +2,65 @@
   --sans: "Noto Sans CJK SC", sans-serif;
   --serif: "Noto Serif CJK SC", serif;
   --mono: "DejaVu Sans Mono", "Noto Sans Mono CJK SC", monospace;
-}
-body {
-  color: var(--text); background: var(--bg);
-  margin: 0; padding: 0 64px; font: 42px/1.68 var(--body);
+  --keyword: #694094; --number: #a44d17;
 }
 * { box-sizing: border-box; }
+body {
+  margin: 0; padding: 0 var(--gutter);
+  color: var(--text); background: var(--bg);
+  font: 400 40px/1.48 var(--body);
+  font-variant-numeric: tabular-nums;
+}
 header, footer { display: flex; align-items: center; color: var(--accent); }
-header { position: relative; height: 152px; gap: 30px; }
-header::after {
-  content: ""; position: absolute; bottom: 0; height: 3px; width: 100%;
-  background: linear-gradient(to right, var(--accent) 10%, var(--line) 10%);
-}
-.brand {
-  display: flex; align-items: center; gap: 16px; color: var(--ink);
-  font: 700 49px/1 var(--sans); letter-spacing: -2px;
-}
-aside { font: 700 30px/1 var(--sans); letter-spacing: 4px; margin-left: auto; }
-header svg { width: 304px; margin: 0 auto; stroke: var(--rule); stroke-width: 1.8; }
-p { text-wrap: pretty; }
-blockquote p, h1 { text-wrap: balance; }
-main { margin-top: 39px; overflow: hidden; }
+header { height: 82px; font: 500 30px/1 var(--body); letter-spacing: 2px; }
+.brand { display: flex; align-items: center; font: 700 42px/1 var(--sans); letter-spacing: -2px; }
+header span { margin-left: 24px; padding-left: 24px; border-left: 2px solid var(--line); }
+aside { margin-left: auto; letter-spacing: 3px; }
+main { overflow: hidden; margin-top: 18px; }
 article {
   column-count: 1; column-gap: 0; column-fill: auto;
-  overflow-wrap: anywhere; line-break: strict; text-autospace: normal;
+  overflow-wrap: anywhere; line-break: strict; text-autospace: no-autospace;
+  counter-reset: section;
 }
-article > :first-child, li > :first-child { margin-top: 0; }
-article > :last-child, li > :last-child { margin-bottom: 0; }
 h1,h2,h3,h4,h5,h6 {
-  font: 700 44px/1.42 var(--heading); color: var(--ink);
-  margin: 36px 0 18px; break-after: avoid; break-inside: avoid;
+  font: 700 42px/1.32 var(--heading); color: var(--ink);
+  margin: 22px 0 11px; break-after: avoid; break-inside: avoid;
+  letter-spacing: -1px; text-wrap: balance;
 }
-h1 { font-size: 65px; letter-spacing: -1.5px; margin-bottom: 31px; }
-h2 { font-size: 49px; margin: 48px 0 17px; }
-h2::before {
-  content: ""; display: inline-block; width: 10px; height: 0.88em;
-  background: var(--accent); border-radius: 5px; margin-right: 20px;
-  vertical-align: -0.065em;
+h1 { font-size: 65px; margin-bottom: 19px; }
+h2 { font-size: 46px; margin: 29px 0 12px; counter-increment: section; }
+h2:not(.numbered)::before {
+  content: counter(section, decimal-leading-zero);
+  display: inline-block; font: 700 34px/1 var(--sans); letter-spacing: 0;
+  margin-right: 18px; color: var(--accent); vertical-align: .06em;
 }
-p, ol, ul, table, pre, blockquote { margin: 19px 0; }
+p, ol, ul, table, pre, blockquote { margin: 13px 0; }
+p, li { text-align: justify; }
 blockquote {
-  margin: 26px 0; padding: 22px 30px; border-radius: 0 18px 18px 0;
-  background: var(--hint); border-left: 7px solid var(--rule);
-  color: var(--accent); font-size: 39px; line-height: 1.62;
+  padding: 12px 20px; background: var(--hint);
+  border-left: 6px solid var(--accent); font-size: .97em;
 }
-blockquote > p:only-child { margin: 0; }
 blockquote blockquote { padding: 0; border: 0; margin: 0; }
-ol, ul { padding-left: 1.4em; }
-li { padding-left: 0.12em; }
+ol, ul { padding-left: 1.3em; }
+li { margin: 8px 0; }
 li > ul, li > ol { margin: 0; }
 li li li :is(ol,ul) { padding-left: 0; list-style: none; }
 li::marker, strong, .link { color: var(--accent); font-weight: 700; }
-small { color: var(--muted); font: 32px/1.48 var(--sans); }
-hr { border: none; border-top: 2px solid var(--line); margin: 37px 0; }
+small { color: var(--muted); font: 31px/1.38 var(--body); }
+hr { border: none; border-top: 2px solid var(--line); margin: 24px 0; }
 table {
   width: 100%; border-collapse: collapse; table-layout: fixed;
-  font: 37px/1.5 var(--sans);
+  font: 36px/1.4 var(--body); text-align: center; margin-block: 18px;
 }
 tr { break-inside: avoid; }
-th, td { padding: 16px 13px; border-bottom: 2px solid var(--line); }
-th { background: var(--hint); color: var(--accent); text-align: left; }
+th, td { padding: 12px 5px; border-bottom: 2px solid var(--line); }
+th { background: var(--hint); color: var(--accent); }
+article > :first-child, li > :first-child, blockquote > :first-child { margin-top: 0; }
+article > :last-child, li > :last-child, blockquote > :last-child { margin-bottom: 0; }
 code, .literal { font: 0.88em/1.55 var(--mono); }
-code { background: var(--code); border-radius: 7px; }
+code { background: var(--hint); border-radius: 7px; }
 pre {
-  font: 35px/1.55 var(--mono); color: var(--ink); background: var(--code);
+  font: 35px/1.55 var(--mono); color: var(--ink); background: var(--hint);
   padding: 23px 30px 25px; white-space: pre-wrap; border-radius: 22px;
   break-inside: avoid; box-decoration-break: clone;
 }
@@ -81,66 +76,13 @@ pre :is(.c,.c1,.cm) { color: var(--muted); }
 .tex.inline { display: inline-block; vertical-align: baseline; max-width: 100%; }
 .tex.display {
   display: block; color: var(--ink); background: var(--hint);
-  padding: 30px 18px; margin: 28px 0; text-align: center;
+  padding: 15px 14px; margin: 16px 0; text-align: center;
   break-inside: avoid; border-radius: 22px;
 }
-.tex .katex { font-size: 1.12em; }
-.tex.display .katex { font-size: 1.26em; }
+.tex .katex { font-size: 1.06em; }
+.tex.display .katex { font-size: 1.18em; }
 .tex .katex-display { margin: 0; }
 .tex.literal { white-space: pre-wrap; overflow-wrap: anywhere; }
-footer {
-  height: 116px; padding-top: 12px; gap: 18px; color: var(--muted);
-  font: 30px/1.3 var(--sans);
-}
-footer::before, footer::after { content: ""; height: 2px; flex: 1; background: var(--line); }
-footer i { width: 9px; height: 9px; border-radius: 50%; background: var(--accent);
-  box-shadow: -19px 0 var(--rule), 19px 0 var(--rule); margin: 0 18px; }
-footer:has(span:not(:empty)) i, footer span:empty { display: none; }
-
-/* Warm letterpress styling, with a serif reading face and ruled equations. */
-body.paper {
-  --bg: #fff8e9; --ink: #31241e; --text: #41342b; --muted: #80624b;
-  --accent: #9c3a24; --hint: #f3e7d1; --line: #d5b994; --rule: #b98752;
-  --code: #f5ead6; --keyword: #6d4a8f; --number: #22645d;
-  --heading: var(--serif); --body: var(--serif);
-  padding: 0 48px; font-size: 40px; line-height: 1.47;
-}
-.paper header { height: 98px; }
-.paper header::after { height: 5px; border-block: 2px solid var(--accent); background: none; }
-.paper .brand { font: 700 42px/1 var(--serif); color: var(--accent); }
-.paper aside { font: 700 29px/1 var(--serif); letter-spacing: 3px; }
-.paper header svg {
-  position: absolute; left: 50%; transform: translateX(-50%);
-  width: 198.94px; stroke: var(--accent);
-}
-.paper main { margin-top: 22px; }
-.paper :is(h1,h2,h3,h4,h5,h6) { line-height: 1.32; }
-.paper h1 { text-align: center; font-size: 55px; margin-bottom: 14px; }
-.paper h2 { color: var(--accent); font-size: 44px; margin: 26px 0 11px; }
-.paper h2::before {
-  width: 0.395em; height: 0.395em; margin-right: 0.4em; vertical-align: 0.17em;
-  border-radius: 2px; transform: rotate(45deg); background: var(--accent);
-}
-.paper :is(h3,h4,h5,h6) { font-size: 41px; margin: 20px 0 11px; }
-.paper :where(p,ol,ul,table,pre) { margin-block: 11px; }
-.paper :where(ol,ul) { padding-left: 1.32em; }
-.paper li { padding-left: 0.045em; }
-.paper blockquote {
-  text-align: center; background: none; margin: 14px 0; padding: 0 10px; border: none;
-  font: 37px/1.47 var(--serif); color: var(--muted);
-}
-.paper article > :first-child { margin-top: 0; }
-.paper article > :last-child { margin-bottom: 0; }
-.paper .tex.display {
-  background: transparent; border-block: 2px solid var(--line);
-  border-radius: 0; margin: 14px 0; padding: 15px 12px;
-}
-.paper .tex.display .katex { font-size: 1.19em; }
-.paper .tex.inline .katex { font-size: 1.06em; }
-.paper pre { border: 2px solid var(--line); border-radius: 2px; }
-.paper footer { height: 68px; padding-top: 4px; }
-.paper footer i { border-radius: 0; box-shadow: none; transform: rotate(45deg); width: 14px; height: 14px; }
-
 .picture {
   display: block; text-align: center; break-inside: avoid;
   margin: 18px auto; color: var(--muted); line-height: 1.35;
@@ -151,3 +93,116 @@ body.paper {
 }
 .picture small { display: block; margin-top: 9px; font-size: 29px; }
 .picture small:empty { display: none; }
+footer {
+  height: 68px; gap: 18px; color: var(--muted);
+  font: 30px/1.3 var(--body);
+}
+footer::before, footer::after { content: ""; height: 2px; flex: 1; background: var(--line); }
+footer i { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+footer:has(span:not(:empty)) i, footer span:empty { display: none; }
+
+.白瓷蓝 {
+  --bg: #fff; --ink: #0e182d; --text: #232b39; --muted: #586573;
+  --accent: #215cd7; --hint: #eef4ff; --line: #d5dfee;
+  --body: var(--sans); --heading: var(--sans); --gutter: 44px;
+  line-height: 1.45;
+}
+.白瓷蓝 .brand::before {
+  content: ""; width: 30px; height: 30px; border: 8px solid var(--accent);
+  box-sizing: border-box; border-radius: 50% 50% 2px 50%; margin-right: 12px;
+}
+.白瓷蓝 main { margin-top: 8px; }
+.白瓷蓝 h1 { letter-spacing: -2px; }
+.白瓷蓝 h2:not(.numbered)::before {
+  color: white; background: var(--accent); border-radius: 12px; padding: 7px 9px;
+}
+.白瓷蓝 table { border-top: 3px solid var(--accent); }
+.白瓷蓝 .picture img, .白瓷蓝 .tex.display { border-radius: 14px; }
+
+.朱墨笺 {
+  --bg: #fbf6e9; --ink: #2d211c; --text: #382f27; --muted: #765847;
+  --accent: #a33726; --hint: #f4ebd9; --line: #c9ad8d;
+  --body: var(--serif); --heading: var(--serif); --gutter: 50px;
+  line-height: 1.51;
+}
+.朱墨笺 header { position: relative; border-bottom: 6px double var(--accent); }
+.朱墨笺 header span {
+  position: absolute; left: 50%; transform: translateX(-50%); letter-spacing: 12px;
+  margin: 0; padding: 0; border: 0; color: var(--muted);
+}
+.朱墨笺 .brand, .松间手记 .brand { font: 700 38px var(--serif); letter-spacing: 0; }
+.朱墨笺 main { margin-top: 26px; }
+.朱墨笺 h1 { text-align: center; font-size: 64px; letter-spacing: 4px; }
+.朱墨笺 h2 { color: var(--accent); text-align: center; font-size: 45px; }
+.朱墨笺 h2:not(.numbered)::before, .公文版 h2:not(.numbered)::before {
+  content: counter(section, simp-chinese-informal) "、";
+  font: inherit; margin: 0; vertical-align: baseline;
+}
+.朱墨笺 h2:not(.numbered,.long)::before {
+  padding-left: 96px; background: linear-gradient(var(--line),var(--line)) left center/76px 2px no-repeat;
+}
+.朱墨笺 h2:not(.numbered,.long)::after {
+  content: ""; display: inline-block; vertical-align: middle;
+  height: 2px; width: 76px; margin-left: 20px; background: var(--line);
+}
+.朱墨笺 .picture img { border-radius: 88px; }
+.朱墨笺 .tex.display {
+  background: transparent; border-block: 2px solid var(--line); border-radius: 0;
+}
+.朱墨笺 footer i { transform: rotate(45deg); border-radius: 0; }
+.朱墨笺 article > p:not(:has(.picture,.display)),
+.公文版 article > p:not(:has(.picture,.display)) { text-indent: 2em; }
+
+.松间手记 {
+  --bg: #f5f8ef; --ink: #163e34; --text: #1d3831; --muted: #4b6958;
+  --accent: #286647; --hint: #e2ebd9; --line: #bdd0bc;
+  --body: var(--sans); --heading: var(--serif); --gutter: 49px;
+  line-height: 1.49;
+}
+.松间手记 .brand::before {
+  content: ""; border-radius: 100% 0; width: 32px; height: 42px; margin-right: 13px;
+  background: linear-gradient(128deg,#548659 0% 48%,#f5f8ef 49% 52%,#285c41 53%);
+}
+.松间手记 main { margin-top: 10px; }
+.松间手记 h1 { font-size: 68px; }
+.松间手记 h2:not(.numbered)::before {
+  font: 700 34px/49px var(--serif); text-align: center;
+  border: 2px solid var(--accent); border-radius: 50%; min-width: 54px; height: 54px;
+}
+.松间手记 h2 { overflow: hidden; }
+.松间手记 h2::after {
+  content: ""; display: inline-block; width: 100%; margin: 0 -100% 0 24px;
+  vertical-align: middle; height: 2px; background: var(--line);
+}
+.松间手记 blockquote { font-family: var(--serif); background: none; }
+.松间手记 table { background: white; }
+.松间手记 .tex.display { border-radius: 52px; }
+.松间手记 .picture img { border-radius: 8px; }
+
+.公文版 {
+  --bg: #faf6e7; --ink: #080808; --text: #101010; --muted: #414141;
+  --accent: #171717; --hint: #7653000e; --line: #666;
+  --body: "FangSong_GB2312", "仿宋_GB2312", var(--serif);
+  --heading: "KaiTi_GB2312", "楷体_GB2312", var(--serif);
+  --gutter: 54px; font-size: 44px; line-height: 1.44; font-synthesis: none;
+}
+.公文版 header { height: 88px; color: #a71d16; font-size: 34px; border-bottom: 6px double; }
+.公文版 header span { border-color: currentColor; }
+.公文版 .brand { font: 400 38px var(--body); letter-spacing: 0; }
+.公文版 main { margin-top: 31px; }
+.公文版 :is(h1,h2,h3,h4,h5,h6,th,strong,.link), .公文版 li::marker { font-weight: 400; }
+.公文版 h1 {
+  font: 400 66px/1.25 "FZXiaoBiaoSong-B05S", "方正小标宋简体", var(--serif);
+  text-align: center; letter-spacing: 1px;
+}
+.公文版 h2 { font-size: 48px; padding-left: 88px; letter-spacing: 0; }
+.公文版 table { font-size: 39px; }
+.公文版 td, .公文版 th { border: 2px solid var(--line); padding: 10px 3px; }
+.公文版 .tex.display, .公文版 blockquote { background: none; }
+.公文版 .picture small { font-size: 34px; }
+.公文版 article > ul { list-style: none; padding: 0; counter-reset: item; }
+.公文版 article > ul > li { counter-increment: item; text-indent: 2em; }
+.公文版 article > ul > li:not(.numbered)::before {
+  content: "（" counter(item, simp-chinese-informal) "）";
+}
+.公文版 footer { --line: #a71d16; }

@@ -310,31 +310,31 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
         self.plugin.get_kv_data.side_effect = saved.get
         group = self.event("qq_official_webhook", Plain("长" * 201))
         group.role = "admin"
-        group.message_str = "长图样式 示例"
+        group.message_str = "长图样式 松间手记"
         group.session.session_id = "user_group"
         render = replies.renderer.render = AsyncMock(return_value=[b"image"])
-        with patch.dict(module.THEMES, {"demo": "示例"}):
-            result = await self.plugin.card_theme_command(group)
-            self.assertIn("固定为示例", result.chain[0].text)
-            await self.plugin.format_qq_reply(group)
-            self.assertEqual(render.await_args.args[-1], "demo")
-            event = self.event("qq_official", Plain("短"))
-            await self.plugin.format_qq_reply(event)
-            self.assertEqual(render.await_count, 1)
-            with patch(f"{self.entry.__package__}.qbot.qq.replies._temporary_image",
-                       new_callable=AsyncMock, return_value="/tmp/demo.png"):
-                for target, expected in (
-                    ("test:GroupMessage:group", "demo"),
-                    ("test:GroupMessage:other", "paper"),
-                    ("test:FriendMessage:group", "paper"),
-                ):
-                    args = {"session": target, "messages": [{"type": "plain", "text": "长" * 201}]}
-                    await self.plugin.format_qq_tool(event, SendMessageToUserTool(), args)
-                    self.assertEqual(render.await_args.args[-1], expected)
-                    self.assertEqual(args["messages"][0]["type"], "image")
-        self.assertEqual(await replies.themes.effective(module.destination(group)), "paper")
+        result = await self.plugin.card_theme_command(group)
+        self.assertIn("固定为松间手记", result.chain[0].text)
+        await self.plugin.format_qq_reply(group)
+        self.assertEqual(render.await_args.args[-1], "松间手记")
+        event = self.event("qq_official", Plain("短"))
+        await self.plugin.format_qq_reply(event)
+        self.assertEqual(render.await_count, 1)
+        with patch(f"{self.entry.__package__}.qbot.qq.replies._temporary_image",
+                   new_callable=AsyncMock, return_value="/tmp/demo.png"):
+            for target, expected in (
+                ("test:GroupMessage:group", "松间手记"),
+                ("test:GroupMessage:other", "朱墨笺"),
+                ("test:FriendMessage:group", "朱墨笺"),
+            ):
+                args = {"session": target, "messages": [{"type": "plain", "text": "长" * 201}]}
+                await self.plugin.format_qq_tool(event, SendMessageToUserTool(), args)
+                self.assertEqual(render.await_args.args[-1], expected)
+                self.assertEqual(args["messages"][0]["type"], "image")
+        saved[next(iter(saved))] = "paper"
+        self.assertEqual(await replies.themes.effective(module.destination(group)), "朱墨笺")
         self.plugin.get_kv_data.side_effect = OSError("offline")
-        self.assertEqual(await replies.themes.effective(module.destination(group)), "paper")
+        self.assertEqual(await replies.themes.effective(module.destination(group)), "朱墨笺")
 
     async def test_model_images_are_scoped_and_embedded_once(self):
         from PIL import Image as Pillow

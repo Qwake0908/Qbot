@@ -51,6 +51,14 @@ tag=$(git describe --abbrev=0 --match 'v[0-9]*')
 bash scripts/package.sh "$tag"
 ```
 
+标准包包含白瓷蓝、朱墨笺、松间手记和公文版。需要一并打包公文字体时，在仓库外准备仿宋_GB2312（`fs.ttf`）、方正小标宋简体（`fz.ttf`）和楷体_GB2312（`kai.ttf`）。使用前核实字体授权，字体不适用本项目的 MIT 许可证。[字库来源及使用说明](https://github.com/DoveOutland/Common-Chinese-office-fonts-font-library-)。
+
+```sh
+QBOT_FONT_DIR=/path/to/fonts bash scripts/package.sh "$tag"
+```
+
+脚本按标签内的 [SHA-256 清单](../scripts/qq-fonts.sha256) 校验这三份文件，生成 `dist/<标签>/with-fonts/astrbot_plugin_qbot.zip`。插件只为自己的 Chromium 进程加载包内的 `qbot/qq/fonts/`。回滚带字体的版本时同样指定字体目录。
+
 核对脚本输出的提交、文件清单和 SHA-256。首次安装见[项目首页](../README.md#安装)。手动更新或回滚时，用目标标签的包完整替换插件代码目录，避免新旧模块混用。保留 AstrBot 的插件配置和数据目录，仅重载 Qbot，再确认版本、指令、插件日志和 `/状态`。
 
 若启用了 [Codex 宿主机服务](../deploy/README.md)，还要确认源码快照包含所有插件模块，权限入口仍受保护。服务脚本在插件 ZIP 之外独立安装。

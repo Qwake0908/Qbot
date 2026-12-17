@@ -2,14 +2,17 @@ async ({height, limit, truncated, images}) => {
   const main = document.querySelector("main");
   const article = document.querySelector("article");
   const footer = document.querySelector("footer");
-  const wave = document.querySelector("header svg");
-  for (let i = 0; i < 12; i++) {
-    const line = document.createElementNS(wave.namespaceURI, "ellipse");
-    for (const [name, value] of Object.entries({cx:180, cy:45, rx:16, ry:36})) {
-      line.setAttribute(name, value);
+  // Avoid a second number when the model already supplied one.
+  for (const heading of article.querySelectorAll("h2, .公文版 article > ul > li")) {
+    if (heading.matches("h2") && heading.textContent.length > 13) {
+      heading.classList.add("long");
     }
-    line.setAttribute("transform", "rotate(" + i * 15 + " 180 45)");
-    wave.append(line);
+    if (/^\s*(?:[（(]?[〇零一二三四五六七八九十百\d]+[）)、.．:：\s]|第[一二三四五六七八九十百\d]+[章节部分])/.test(heading.textContent)) {
+      heading.classList.add("numbered");
+    }
+  }
+  for (const strong of article.querySelectorAll("strong")) {
+    if (strong.textContent.length <= 8) strong.style.whiteSpace = "nowrap";
   }
   await Promise.all([...article.querySelectorAll(".picture")].map(async node => {
     const src = images[node.dataset.picture];
