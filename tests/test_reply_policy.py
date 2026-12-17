@@ -50,6 +50,10 @@ class CardTest(unittest.IsolatedAsyncioTestCase):
                 label: document.querySelector("aside").textContent,
                 theme: document.body.className,
                 background: getComputedStyle(document.body).backgroundColor,
+                indents: [...document.querySelectorAll("article > p, article > ul > li")]
+                    .map(node => getComputedStyle(node).textIndent),
+                subheadingPadding: document.querySelector("article > h2")
+                    && getComputedStyle(document.querySelector("article > h2")).paddingLeft,
                 bottomVisible: document.querySelector("article").lastElementChild
                     .getBoundingClientRect().bottom <= document.querySelector("main")
                     .getBoundingClientRect().bottom + 1,
@@ -174,6 +178,18 @@ print('中文')
         with patch.object(card, "MAX_CHARS", 20):
             await self.renderer.render("中" * 21)
         self.assertIn("仅展示部分", self.frames[-1]["footer"])
+
+    async def test_flush_paragraphs_and_list_items_in_all_themes(self):
+        from qbot.qq.card import THEMES
+
+        text = "## 读书笔记\n\n第一段。\n\n第二段。\n\n- 第一项\n- 第二项"
+        for theme in THEMES:
+            with self.subTest(theme=theme):
+                await self.renderer.render(text, theme=theme)
+                frame = self.frames[-1]
+                self.assertEqual(frame["indents"], ["0px"] * 4)
+                if theme == "公文版":
+                    self.assertEqual(frame["subheadingPadding"], "0px")
 
     async def test_offline_math_code_and_themes_in_isolated_contexts(self):
         from qbot.qq.card import THEMES

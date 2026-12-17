@@ -150,8 +150,6 @@ footer:has(span:not(:empty)) i, footer span:empty { display: none; }
   background: transparent; border-block: 2px solid var(--line); border-radius: 0;
 }
 .朱墨笺 footer i { transform: rotate(45deg); border-radius: 0; }
-.朱墨笺 article > p:not(:has(.picture,.display)),
-.公文版 article > p:not(:has(.picture,.display)) { text-indent: 2em; }
 
 .松间手记 {
   --bg: #f5f8ef; --ink: #163e34; --text: #1d3831; --muted: #4b6958;
@@ -195,13 +193,13 @@ footer:has(span:not(:empty)) i, footer span:empty { display: none; }
   font: 400 66px/1.25 "FZXiaoBiaoSong-B05S", "方正小标宋简体", var(--serif);
   text-align: center; letter-spacing: 1px;
 }
-.公文版 h2 { font-size: 48px; padding-left: 88px; letter-spacing: 0; }
+.公文版 h2 { font-size: 48px; letter-spacing: 0; }
 .公文版 table { font-size: 39px; }
 .公文版 td, .公文版 th { border: 2px solid var(--line); padding: 10px 3px; }
 .公文版 .tex.display, .公文版 blockquote { background: none; }
 .公文版 .picture small { font-size: 34px; }
 .公文版 article > ul { list-style: none; padding: 0; counter-reset: item; }
-.公文版 article > ul > li { counter-increment: item; text-indent: 2em; }
+.公文版 article > ul > li { counter-increment: item; }
 .公文版 article > ul > li:not(.numbered)::before {
   content: "（" counter(item, simp-chinese-informal) "）";
 }
