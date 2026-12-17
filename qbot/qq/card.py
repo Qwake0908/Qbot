@@ -9,8 +9,8 @@ from pathlib import Path
 
 WIDTH, MAX_HEIGHT = 1000, 7680
 MAX_CHARS, MAX_PAGES = 16000, 4
-THEMES = ("paper", "jade", "night")
-DEFAULT_THEME = THEMES[0]
+DEFAULT_THEME = "paper"
+THEMES = {DEFAULT_THEME: "书卷"}
 _HERE = Path(__file__).parent
 
 
@@ -51,7 +51,7 @@ def _document(markdown: str, news: bool, theme: str):
 <style>{css}</style>
 <body class="{theme}">
 <header>
-  <div class="brand"><i></i>Qbot</div>
+  <div class="brand">Qbot</div>
   <svg viewBox="0 0 360 90" fill="none" aria-hidden="true"></svg>
   <aside>{label}</aside>
 </header>

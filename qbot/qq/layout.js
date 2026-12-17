@@ -3,18 +3,12 @@ async ({height, limit, truncated}) => {
   const article = document.querySelector("article");
   const footer = document.querySelector("footer");
   const wave = document.querySelector("header svg");
-  const printed = document.body.classList.contains("paper");
-  for (let i = 0; i < (printed ? 12 : 10); i++) {
-    const line = document.createElementNS(wave.namespaceURI, printed ? "ellipse" : "path");
-    if (printed) {
-      for (const [name, value] of Object.entries({cx:180, cy:45, rx:16, ry:36})) {
-        line.setAttribute(name, value);
-      }
-      line.setAttribute("transform", "rotate(" + i * 15 + " 180 45)");
-    } else {
-      line.setAttribute("d", "M0 " + (58 - 3*i) + " C85 " + (80 - 12*i) +
-        " 110 " + (5 + 10*i) + " 176 44 S268 " + (98 - 12*i) + " 360 " + (17 + 5*i));
+  for (let i = 0; i < 12; i++) {
+    const line = document.createElementNS(wave.namespaceURI, "ellipse");
+    for (const [name, value] of Object.entries({cx:180, cy:45, rx:16, ry:36})) {
+      line.setAttribute(name, value);
     }
+    line.setAttribute("transform", "rotate(" + i * 15 + " 180 45)");
     wave.append(line);
   }
   // Keep invalid TeX readable and let the rest of the card render normally.

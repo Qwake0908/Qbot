@@ -50,7 +50,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
             set(self.commands),
             {
                 "帮助", "状态", "权限", "高级用户列表", "添加高级用户", "移除高级用户",
-                "切换角色", "角色列表", "当前角色", "codex", "effort", "model",
+                "切换角色", "角色列表", "当前角色", "codex", "effort", "model", "长图样式",
             },
         )
 
@@ -134,7 +134,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         return result.chain[0].text
 
     async def test_help_tracks_current_permissions_and_chat_scope(self):
-        common = {"/权限", "/帮助", "/状态", "/当前角色", "/角色列表", "/sid"}
+        common = {"/长图样式", "/权限", "/帮助", "/状态", "/当前角色", "/角色列表", "/sid"}
         settings = {"/model", "/effort"}
         switch = {"/切换角色"}
         management = {"/高级用户列表", "/添加高级用户", "/移除高级用户", "/provider"}
@@ -148,6 +148,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(name, reply)
             for name in restricted - allowed:
                 self.assertNotIn(name, reply)
+            self.assertEqual("/长图样式 [名称或默认]" in reply, "/model" in allowed)
             if "/codex" in allowed:
                 self.assertIn("/codex 帮助", reply)
 
@@ -177,6 +178,59 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
                 self.assertLessEqual(len(reply), 200)
                 for name in restricted:
                     self.assertNotIn(name, reply)
+
+    async def test_qq_theme_scope_reset_and_revocation(self):
+        saved = {}
+        self.plugin.get_kv_data = AsyncMock(side_effect=saved.get)
+        self.plugin.put_kv_data = AsyncMock(side_effect=saved.__setitem__)
+        self.plugin.delete_kv_data = AsyncMock(side_effect=saved.pop)
+        self.assertEqual(self.schema["qq_card_theme"]["options"], ["paper"])
+        for group in ("", GROUP):
+            query = self.event("长图样式", sender=USER, group=group)
+            choose = self.event("长图样式 书卷", sender=USER, group=group)
+            reset = self.event("长图样式 默认", sender=USER, group=group)
+            self.assertIn("跟随默认", await self.invoke(query))
+            self.assertIn("仅高级用户", await self.invoke(choose))
+            await self.invoke(self.event("添加高级用户 " + USER))
+            self.assertIn("固定为书卷", await self.invoke(choose))
+            self.assertIn("固定", await self.invoke(query))
+            self.assertEqual(list(saved.values()), ["paper"])
+            for other in (
+                self.event("长图样式", sender=USER, platform="other", group=group),
+                self.event("长图样式", sender=USER, group=OTHER if group else GROUP),
+                self.event("长图样式", sender=OTHER),
+            ):
+                self.assertIn("跟随默认", await self.invoke(other))
+            if group:
+                for webhook in (False, True):
+                    other = await self.qq_group("长图样式", [], webhook=webhook)
+                    self.assertIn("固定", await self.invoke(other))
+            await self.invoke(self.event("移除高级用户 " + USER))
+            self.assertIn("仅高级用户", await self.invoke(reset))
+            self.assertIn("固定", await self.invoke(query))
+            reset.role = "admin"
+            self.assertIn("已跟随默认", await self.invoke(reset))
+            self.assertFalse(saved)
+
+    async def test_qq_theme_invalid_or_untrusted_commands(self):
+        self.plugin.put_kv_data = AsyncMock()
+        self.plugin.delete_kv_data = AsyncMock()
+        for name in ("jade", "夜航", "书卷 默认", "../unknown"):
+            self.assertIn("可选样式", await self.invoke(self.event("长图样式 " + name)))
+        for field in ("get_sender_id", "get_session_id", "get_platform_id", "get_group_id"):
+            event = self.event("长图样式 书卷", group=GROUP)
+            with patch.object(event, field, return_value=""):
+                self.assertIn("无法核验", await self.invoke(event))
+        event = self.event("长图样式 paper")
+        event.source = "cron"
+        self.assertIn("无法核验", await self.invoke(event))
+        event = self.event("长图样式 默认")
+        with patch.object(event, "get_platform_name", return_value="telegram"):
+            self.assertIn("仅适用于 QQ", await self.invoke(event))
+            event.message_str = "帮助"
+            self.assertNotIn("长图样式", await self.invoke(event))
+        self.plugin.put_kv_data.assert_not_awaited()
+        self.plugin.delete_kv_data.assert_not_awaited()
 
     def status_setup(self):
         from astrbot.core.provider import func_tool_manager
@@ -215,7 +269,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         manager = self.status_setup()
         private = await self.invoke(self.event("状态", sender=USER))
         for expected in (
-            "assistant", "DeepSeek-Flash", "high", "联网搜索", "知乎热榜", "不可新建"
+            "assistant", "长图样式 书卷", "DeepSeek-Flash", "high", "联网搜索", "知乎热榜", "不可新建"
         ):
             self.assertIn(expected, private)
         for hidden in ("群历史", "disabled", "audit", "private description", USER):

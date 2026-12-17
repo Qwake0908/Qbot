@@ -7,13 +7,11 @@ from pathlib import Path
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, ResultContentType
 from astrbot.api.message_components import Image, Plain
-from astrbot.api.platform import MessageSession
-from astrbot.api.star import Context, StarTools
+from astrbot.api.star import Star, StarTools
 
-from .card import DEFAULT_THEME, THEMES, CardRenderer
+from .card import CardRenderer
 from .policy import is_news, needs_card, preview
-
-PLATFORMS = ("qq_official", "qq_official_webhook")
+from .themes import PLATFORMS, CardThemes, destination
 
 
 def _write_png(png: bytes) -> str:
@@ -44,26 +42,15 @@ async def _temporary_image(event: AstrMessageEvent, png: bytes) -> str:
     return path
 
 
-def _target_is_qq(context: Context, event: AstrMessageEvent, session) -> bool:
-    if session and isinstance(session, str) and ":" in session:
-        try:
-            target = MessageSession.from_str(session)
-        except ValueError:
-            return False  # Invalid session is rejected by the native tool.
-        if target.platform_id != event.get_platform_id():
-            platform = context.get_platform_inst(target.platform_id)
-            return platform is not None and platform.meta().name in PLATFORMS
-    return event.get_platform_name() in PLATFORMS
-
-
 class QQReplies:
-    def __init__(self, context: Context, theme: str | None = None):
-        self.context = context
-        self.theme = theme if theme in THEMES else DEFAULT_THEME
+    def __init__(self, star: Star, theme: str | None = None):
+        self.context = star.context
+        self.themes = CardThemes(star, theme)
         self.renderer = CardRenderer()
 
-    async def _render(self, text, question):
-        return await self.renderer.render(text, is_news(text, question), self.theme)
+    async def _render(self, text, question, target):
+        theme = await self.themes.effective(target)
+        return await self.renderer.render(text, is_news(text, question), theme)
 
     async def decorate(self, event: AstrMessageEvent) -> None:
         result = event.get_result()
@@ -101,7 +88,7 @@ class QQReplies:
             *others[index:],
         ]
         try:
-            pages = await self._render(text, question)
+            pages = await self._render(text, question, destination(event))
             raw = getattr(event.message_obj, "raw_message", None)
             if getattr(raw, "channel_id", None) or getattr(raw, "guild_id", None):
                 # The QQ channel API requires a local file, unlike groups and C2C.
@@ -118,10 +105,16 @@ class QQReplies:
     async def format_tool(self, event: AstrMessageEvent, args: dict) -> None:
         # send_message_to_user sends directly, bypassing the decoration hook.
         messages = args.get("messages")
-        if not isinstance(messages, list) or not _target_is_qq(
-            self.context, event, args.get("session")
-        ):
+        target = destination(event, args.get("session"))
+        if not isinstance(messages, list) or not target:
             return
+        if target.platform_id == event.get_platform_id():
+            if event.get_platform_name() not in PLATFORMS:
+                return
+        else:
+            platform = self.context.get_platform_inst(target.platform_id)
+            if platform is None or platform.meta().name not in PLATFORMS:
+                return
         texts, others = [], []
         index = None
         for msg in messages:
@@ -149,7 +142,7 @@ class QQReplies:
         fallback = {"type": "plain", "text": preview(text)}
         args["messages"] = [*others[:index], fallback, *others[index:]]
         try:
-            pages = await self._render(text, question)
+            pages = await self._render(text, question, target)
             images = [
                 {"type": "image", "path": await _temporary_image(event, data)}
                 for data in pages

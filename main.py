@@ -43,7 +43,7 @@ class QbotPlugin(Star):
             WeakKeyDictionary()
         )
         self.qq_waiting = QQWaiting()
-        self.qq_replies = QQReplies(context, self.config.get("qq_card_theme"))
+        self.qq_replies = QQReplies(self, self.config.get("qq_card_theme"))
         self.scenes = QQGroupScenes(self, self.config.get("excluded_qq_groups", []))
 
     async def terminate(self) -> None:
@@ -134,6 +134,17 @@ class QbotPlugin(Star):
             await self.effort.apply(event, req)
         except Exception as exc:
             self.logger.warning("Qbot 未应用思考等级（%s）。", type(exc).__name__)
+
+    @filter.command("长图样式")
+    async def card_theme_command(self, event: AstrMessageEvent) -> MessageEventResult:
+        """查询 QQ 长图样式，高级用户和管理员可修改当前群或私聊的样式。"""
+        event.should_call_llm(True)
+        try:
+            text = await self.qq_replies.themes.command(event, self.permissions)
+        except Exception as exc:
+            self.logger.warning("Qbot 长图样式操作失败（%s）。", type(exc).__name__)
+            text = "无法确认长图样式，请稍后用 /长图样式 查询。"
+        return _plain_reply(event, text)
 
     @filter.command("帮助", alias={"qhelp"})
     async def show_help(self, event: AstrMessageEvent) -> MessageEventResult:

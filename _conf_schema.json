@@ -14,9 +14,9 @@
   "qq_card_theme": {
     "description": "QQ 长图样式",
     "type": "string",
-    "options": ["paper", "jade", "night"],
+    "options": ["paper"],
     "default": "paper",
-    "hint": "jade 青玉、paper 书卷、night 夜航。仅用于已开启长图的角色。"
+    "hint": "全局默认样式为书卷（paper）。会话可用 /长图样式 单独设置，仅对已开启长图的角色生效。"
   },
   "skill_profiles": {
     "description": "按角色选择 AstrBot Skill 清单",

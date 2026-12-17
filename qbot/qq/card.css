@@ -4,10 +4,6 @@
   --mono: "DejaVu Sans Mono", "Noto Sans Mono CJK SC", monospace;
 }
 body {
-  --bg: #f9fbfa; --ink: #192d34; --text: #283b41; --muted: #536e70;
-  --accent: #007961; --hint: #e1f4eb; --line: #c6dcd4; --rule: #53ba91;
-  --code: #edf2f2; --keyword: #7243a1; --number: #b45021;
-  --heading: var(--sans); --body: var(--sans);
   color: var(--text); background: var(--bg);
   margin: 0; padding: 0 64px; font: 42px/1.68 var(--body);
 }
@@ -22,21 +18,8 @@ header::after {
   display: flex; align-items: center; gap: 16px; color: var(--ink);
   font: 700 49px/1 var(--sans); letter-spacing: -2px;
 }
-.brand i {
-  position: relative; display: inline-block; width: 62px; height: 62px;
-  color: var(--bg); background: var(--accent); border-radius: 20px;
-}
-.brand i::before, .brand i::after { content: ""; position: absolute; }
-.brand i::before {
-  inset: 11px 13px 13px 11px; border: 7px solid currentColor; border-radius: 50%;
-}
-.brand i::after {
-  width: 24px; height: 7px; left: 31px; top: 40px;
-  border-radius: 5px; transform: rotate(45deg); background: currentColor;
-}
 aside { font: 700 30px/1 var(--sans); letter-spacing: 4px; margin-left: auto; }
 header svg { width: 304px; margin: 0 auto; stroke: var(--rule); stroke-width: 1.8; }
-body:not(.paper) header svg { mask-image: linear-gradient(to right, transparent, black 15% 85%, transparent); }
 p { text-wrap: pretty; }
 blockquote p, h1 { text-wrap: balance; }
 main { margin-top: 39px; overflow: hidden; }
@@ -125,7 +108,6 @@ body.paper {
 .paper header { height: 98px; }
 .paper header::after { height: 5px; border-block: 2px solid var(--accent); background: none; }
 .paper .brand { font: 700 42px/1 var(--serif); color: var(--accent); }
-.paper .brand i { display: none; }
 .paper aside { font: 700 29px/1 var(--serif); letter-spacing: 3px; }
 .paper header svg {
   position: absolute; left: 50%; transform: translateX(-50%);
@@ -158,21 +140,3 @@ body.paper {
 .paper pre { border: 2px solid var(--line); border-radius: 2px; }
 .paper footer { height: 68px; padding-top: 4px; }
 .paper footer i { border-radius: 0; box-shadow: none; transform: rotate(45deg); width: 14px; height: 14px; }
-
-/* Night reading. */
-body.night {
-  --bg: #101827; --ink: #f2f6ff; --text: #d8e3f6; --muted: #a5bad4;
-  --accent: #7ce9d0; --hint: #1b2b42; --line: #384b6a; --rule: #819afa;
-  --code: #0a1220; --keyword: #c2a4ff; --number: #ffbf83;
-  background: radial-gradient(ellipse 105% 520px at 80% -110px,#263966,transparent),var(--bg);
-}
-.night header svg { stroke: var(--accent); }
-.night header::after { background: linear-gradient(to right,var(--accent),var(--rule),transparent); }
-.night blockquote { background: transparent; border-radius: 0; padding-block: 0; color: var(--muted); }
-.night h2 { color: var(--accent); }
-.night h2::before { content: "#"; width: auto; background: none; color: var(--rule); vertical-align: baseline; }
-.night .tex.display {
-  border: 2px solid var(--line);
-  background: linear-gradient(118deg,#182f40,#222c4e);
-}
-.night pre { border: 2px solid var(--line); }

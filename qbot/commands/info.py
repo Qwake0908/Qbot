@@ -12,7 +12,9 @@ from astrbot.api.platform import MessageType
 from ..chat.effort import ChatModel
 from ..permissions import Action, Permissions, Role
 from ..roles.persona import Persona, role_label
+from ..qq.card import THEMES
 from ..qq.policy import TEXT_LIMIT
+from ..qq.themes import PLATFORMS, destination
 from ..roles.state import READ, SAVE, state_tools
 
 if TYPE_CHECKING:
@@ -26,16 +28,18 @@ def help_text(event: AstrMessageEvent, permissions: Permissions) -> str:
     group = event.get_message_type() == MessageType.GROUP_MESSAGE
     lines = [
         f"Qbot · {rank.value} · {'群聊' if group else '私聊'}",
-        "/帮助 查看指令  /状态 查看当前配置",
-        "/权限 我的等级  /sid 会话信息",
+        "/帮助 指令  /状态 配置",
+        "/权限 等级  /sid 会话",
         "/角色列表 [页码]  /当前角色",
     ]
+    if event.get_platform_name() in PLATFORMS:
+        lines.append("/长图样式 [名称或默认]" if permissions.can_adjust_chat(event) else "/长图样式")
     if permissions.can_switch_role(event):
         lines.append("/切换角色 标识或默认")
     if permissions.can_adjust_chat(event):
-        lines.extend(["/model [序号] 选择模型", "/effort [档位] 调整思考等级"])
+        lines.extend(["/model [序号] 模型", "/effort [档位] 思考等级"])
     if rank.allows(Action.CONFIGURE_BOT):
-        lines.append("/provider [序号] 选择提供商")
+        lines.append("/provider [序号] 提供商")
     if rank.allows(Action.MANAGE_ADVANCED_USERS):
         target = "@成员" if group else "UID"
         lines.extend([
@@ -43,7 +47,7 @@ def help_text(event: AstrMessageEvent, permissions: Permissions) -> str:
             f"/添加高级用户 {target}  /移除高级用户 {target}",
         ])
     if permissions.can_develop(event):
-        lines.append("/codex 帮助 查看开发指令")
+        lines.append("/codex 帮助 开发指令")
     return "\n".join(lines)
 
 
@@ -197,6 +201,9 @@ async def status_text(event: AstrMessageEvent, plugin: QbotPlugin) -> str:
     role = await plugin._persona(event)
     label = role_label(role) if role else "不可用"
     lines = ["角色 " + (label if len(label) <= 68 else label[:67] + "…")]
+    if role and role.qq_reply_policy and event.get_platform_name() in PLATFORMS:
+        theme = await plugin.qq_replies.themes.effective(destination(event))
+        lines.append("长图样式 " + THEMES[theme])
     try:
         config = plugin.context.get_config(umo=origin)
         enabled = config.get("provider_settings", {}).get("enable", True)

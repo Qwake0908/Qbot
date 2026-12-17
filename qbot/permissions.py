@@ -128,7 +128,7 @@ class Permissions:
             return False
 
     def can_adjust_chat(self, event: AstrMessageEvent) -> bool:
-        """Authorize model and effort changes for a human in this session."""
+        """Authorize model, effort and card style changes for a human in this session."""
         if (
             not isinstance(event, AstrMessageEvent)
             or getattr(event, "source", None) is not None

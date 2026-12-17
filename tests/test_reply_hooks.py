@@ -297,6 +297,45 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
                         page.load()
                         self.assertGreater(min(page.size), 2)
 
+    async def test_theme_uses_receiving_chat_and_falls_back_on_failure(self):
+        from astrbot.api.message_components import Plain
+        from astrbot.core.astr_agent_runtime.tools.message_tools import (
+            SendMessageToUserTool,
+        )
+
+        module = importlib.import_module(f"{self.entry.__package__}.qbot.qq.themes")
+        replies = self.plugin.qq_replies
+        saved = {}
+        self.plugin.put_kv_data = AsyncMock(side_effect=saved.__setitem__)
+        self.plugin.get_kv_data.side_effect = saved.get
+        group = self.event("qq_official_webhook", Plain("长" * 201))
+        group.role = "admin"
+        group.message_str = "长图样式 示例"
+        group.session.session_id = "user_group"
+        render = replies.renderer.render = AsyncMock(return_value=[b"image"])
+        with patch.dict(module.THEMES, {"demo": "示例"}):
+            result = await self.plugin.card_theme_command(group)
+            self.assertIn("固定为示例", result.chain[0].text)
+            await self.plugin.format_qq_reply(group)
+            self.assertEqual(render.await_args.args[-1], "demo")
+            event = self.event("qq_official", Plain("短"))
+            await self.plugin.format_qq_reply(event)
+            self.assertEqual(render.await_count, 1)
+            with patch(f"{self.entry.__package__}.qbot.qq.replies._temporary_image",
+                       new_callable=AsyncMock, return_value="/tmp/demo.png"):
+                for target, expected in (
+                    ("test:GroupMessage:group", "demo"),
+                    ("test:GroupMessage:other", "paper"),
+                    ("test:FriendMessage:group", "paper"),
+                ):
+                    args = {"session": target, "messages": [{"type": "plain", "text": "长" * 201}]}
+                    await self.plugin.format_qq_tool(event, SendMessageToUserTool(), args)
+                    self.assertEqual(render.await_args.args[-1], expected)
+                    self.assertEqual(args["messages"][0]["type"], "image")
+        self.assertEqual(await replies.themes.effective(module.destination(group)), "paper")
+        self.plugin.get_kv_data.side_effect = OSError("offline")
+        self.assertEqual(await replies.themes.effective(module.destination(group)), "paper")
+
     async def test_render_failure_returns_short_message(self):
         from astrbot.api.message_components import Plain
 
