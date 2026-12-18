@@ -133,6 +133,26 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(event.call_llm)
         return result.chain[0].text
 
+    async def test_group_help_aliases_mark_original_message_and_reply(self):
+        self.plugin.context.get_config.return_value = {}
+        self.plugin.get_kv_data = AsyncMock(return_value=[])
+        self.plugin.put_kv_data = AsyncMock()
+        handler = self.commands["帮助"]
+        for webhook in [False, True]:
+            for alias in ["帮助", "qhelp"]:
+                event = await self.qq_group(alias, [], webhook=webhook)
+                text = await self.invoke(event, command="帮助")
+                event.set_extra("handlers_parsed_params", {
+                    handler.handler_full_name: event.get_extra("parsed_params")
+                })
+                event.set_extra("_current_platform_message_history_id", 17)
+                await self.plugin.mark_group_command(event)
+                self.assertEqual(self.plugin.put_kv_data.await_args.args[1], [17])
+                event.set_result(event.plain_result(text))
+                await self.plugin.mark_command_reply(event)
+                self.assertIn("/帮助 指令", text)
+                self.assertEqual(len(self.plugin.command_index.replies), 1)
+
     async def test_help_tracks_current_permissions_and_chat_scope(self):
         common = {"/长图样式", "/权限", "/帮助", "/状态", "/当前角色", "/角色列表", "/sid"}
         settings = {"/model", "/effort"}
@@ -562,6 +582,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
                 reloaded,
                 {
                     "advanced_users": ["demo:" + USER],
+                    "exclude_commands_from_context": True,
                     "excluded_qq_groups": ["demo:123:group"],
                     "qq_card_theme": self.schema["qq_card_theme"]["default"],
                     "skill_profiles": [],

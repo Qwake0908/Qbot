@@ -1,6 +1,7 @@
 """Qbot's public AstrBot entry point."""
 
 import asyncio
+import sys
 from weakref import WeakKeyDictionary, ref
 
 from astrbot.api import AstrBotConfig, FunctionTool, ToolSet
@@ -16,6 +17,8 @@ from .qbot.commands import roles
 from .qbot.commands.codex import handle_codex
 from .qbot.commands.info import help_text, status_text
 from .qbot.commands.users import handle_command
+from .qbot.context.commands import CommandIndex
+from .qbot.context.history import wrap_history
 from .qbot.permissions import Permissions
 from .qbot.qq.policy import GUIDE
 from .qbot.qq.replies import PLATFORMS, QQReplies
@@ -37,6 +40,7 @@ class QbotPlugin(Star):
         super().__init__(context)
         self.config = config if config is not None else {}
         self.permissions = Permissions(self.config)
+        self.command_index = CommandIndex(self)
         self.effort = ChatEffort(self, self.permissions)
         self.roles = RoleSessions(self, self.permissions)
         self._personas: WeakKeyDictionary[AstrMessageEvent, Persona | None] = (
@@ -53,6 +57,27 @@ class QbotPlugin(Star):
     async def initialize(self) -> None:
         self.data_dir = StarTools.get_data_dir("astrbot_plugin_qbot")
         await self.scenes.restore()
+
+    @filter.event_message_type(filter.EventMessageType.GROUP_MESSAGE, priority=sys.maxsize - 3)
+    async def mark_group_command(self, event: AstrMessageEvent) -> None:
+        """AstrBot persists the incoming group message at maxsize - 2."""
+        if self.config.get("exclude_commands_from_context", True):
+            try:
+                await self.command_index.remember(event)
+            except Exception as exc:
+                self.logger.warning("无法记录群指令标记（%s）", type(exc).__name__)
+
+    @filter.on_decorating_result(priority=-110)
+    async def mark_command_reply(self, event: AstrMessageEvent) -> None:
+        if self.config.get("exclude_commands_from_context", True):
+            self.command_index.remember_reply(event)
+
+    @filter.on_llm_request(priority=-105)
+    async def filter_command_context(self, event: AstrMessageEvent, req: ProviderRequest) -> None:
+        """Keep role restrictions and filter only tools available to this request."""
+        if self.config.get("exclude_commands_from_context", True):
+            wrap_history(event, req, self.command_index)
+            self.command_index.filter_quotes(event, req)
 
     @filter.on_platform_loaded()
     async def restore_qq_groups(self) -> None:

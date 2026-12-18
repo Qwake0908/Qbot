@@ -6,6 +6,7 @@
 
 | 想修改的行为 | 入口 |
 | --- | --- |
+| 指令与模型上下文 | [qbot/context/](../qbot/context/) 下的 `commands.py` 标记指令并识别引用，`history.py` 过滤原生群历史工具读取的记录 |
 | 指令、菜单和状态页 | [qbot/commands/](../qbot/commands/) 下的 `info.py`、`roles.py`、`users.py` 和 `codex.py` |
 | 谁能操作 | [qbot/permissions.py](../qbot/permissions.py) 统一判断用户等级、平台和会话权限 |
 | 选择模型、设置思考等级、限制私聊任务创建 | [qbot/chat/](../qbot/chat/) 下的 `models.py`、`effort.py` 和 `tasks.py` |
@@ -21,6 +22,12 @@
 2. 普通对话由 `prepare_qq_reply` 选出可访问的角色。角色可以指定模型提供商和 Skill 清单，设置仅作用于本轮消息。
 3. AstrBot 组装请求。Qbot 限制私聊定时任务，注入角色提示词、可用工具和存档摘要，再为最终模型选择思考等级。
 4. QQ 回复按角色设置保留文字或转成长图。主动消息在原生发送工具调用前应用同一规则。实际投递由 AstrBot 和 QQ 平台完成。
+
+### 群历史兼容性
+
+AstrBot 将匹配结果放入 `handlers_parsed_params`，群消息入库后写入 `_current_platform_message_history_id`。Qbot 通过插件 KV 按平台实例和会话保存指令记录 ID，数量受群历史上限约束，查询时清理超出保留窗口的旧 ID。历史查询通过当前请求的工具副本读取过滤后的消息，沿用 AstrBot 的鉴权、搜索和分页。
+
+升级 AstrBot 后验证原生群消息监听器先于标记钩子执行，检查上述事件字段、可用指令列表、引用文本格式及 `get_group_message_history` 的读取接口。用 `test_command_context.py` 核对工具返回结果和原始记录。
 
 ## 验证
 

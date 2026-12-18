@@ -12,6 +12,9 @@ qbot/commands/codex.py
 qbot/commands/info.py
 qbot/commands/roles.py
 qbot/commands/users.py
+qbot/context/__init__.py
+qbot/context/commands.py
+qbot/context/history.py
 qbot/permissions.py
 qbot/qq/__init__.py
 qbot/qq/card.css
