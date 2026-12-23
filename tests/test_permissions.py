@@ -501,7 +501,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         ctx.provider_manager = Mock(set_provider=AsyncMock())
         self.plugin._persona = AsyncMock(return_value=None)
         routes = ("codex", "openai")
-        labels = ("GPT-6.3 Astra（Codex 订阅）", "GPT-6.3 Astra（OpenAI API 按量计费）")
+        labels = ("GPT-6.3 Astra（订阅）", "GPT-6.3 Astra（API）")
         providers = []
         for route in routes:
             provider = Mock(spec=self.entry.Provider)

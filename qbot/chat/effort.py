@@ -53,7 +53,7 @@ class ChatModel:
     def label(self, *, full: bool = False) -> str:
         if self.name in ("codex/gpt-6.3-astra", "openai/gpt-6.3-astra"):
             if self.provider.provider_config.get("provider_source_id") == "magpie":
-                route = "Codex 订阅" if self.name.startswith("codex/") else "OpenAI API 按量计费"
+                route = "订阅" if self.name.startswith("codex/") else "API"
                 return f"GPT-6.3 Astra（{route}）"
         return self.name if full else self.name.rsplit("/", 1)[-1]
 
