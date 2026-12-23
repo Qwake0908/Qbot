@@ -395,7 +395,16 @@ class QbotPlugin(Star):
         """Keep ordinary QQ replies short and render long Markdown locally."""
         if self.qq_waiting.decorate(event):
             return
-        if event.get_platform_name() in PLATFORMS and await self._policy_enabled(event):
+        if event.get_platform_name() not in PLATFORMS:
+            return
+        result = event.get_result()
+        # Keep command output copyable even when AstrBot enables automatic T2I.
+        if result and not result.is_llm_result() and (
+            result.use_t2i_ is False or event.get_extra("handlers_parsed_params")
+        ):
+            result.use_t2i(False)
+            return
+        if await self._policy_enabled(event):
             await self.qq_replies.decorate(event)
 
     @filter.on_using_llm_tool(priority=-100)

@@ -595,6 +595,40 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
         await self.plugin.format_qq_tool(event, tool, args)
         self.assertEqual(args["messages"][0]["type"], "image")
 
+    async def test_command_text_bypasses_both_qq_renderers(self):
+        from astrbot.api.message_components import Plain
+
+        context = self.plugin.context
+        provider = Mock()
+        provider.get_model.return_value = "codex/gpt-6.3-astra"
+        provider.provider_config = {"provider_source_id": "magpie"}
+        context.get_all_providers.return_value = [provider] * 15
+        context.get_using_provider_async = AsyncMock(return_value=provider)
+        render = self.plugin.qq_replies.renderer.render = AsyncMock(return_value=[b"image"])
+        for platform in ("qq_official", "qq_official_webhook"):
+            event = self.event(platform)
+            event.role = "admin"
+            event.message_str = "/model"
+            result = await self.plugin.model_command(event)
+            menu = result.get_plain_text()
+            self.assertGreater(len(menu), 200)
+            self.assertIn("15. GPT-6.3 Astra（订阅）", menu)
+            event.set_result(result)
+            await self.plugin.format_qq_reply(event)
+            self.assertEqual(event.get_result().get_plain_text(), menu)
+            self.assertIs(event.get_result().use_t2i_, False)
+
+            native = self.event(platform)
+            native.message_str = "/provider"
+            native.set_extra("handlers_parsed_params", {"provider": {}})
+            native.set_result(native.plain_result(menu).use_t2i(True))
+            await self.plugin.format_qq_reply(native)
+            (part,) = native.get_result().chain
+            self.assertIsInstance(part, Plain)
+            self.assertEqual(part.text, menu)
+            self.assertIs(native.get_result().use_t2i_, False)
+        render.assert_not_awaited()
+
     async def test_advanced_user_page_stays_copyable(self):
         from astrbot.api.message_components import Plain
 

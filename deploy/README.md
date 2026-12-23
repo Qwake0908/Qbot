@@ -34,7 +34,7 @@
 
 ```bash
 root=/opt/qbot-codex/root
-sudo install -d -m 0755 "$root"/{usr,etc,proc,dev,sys,tmp,work,run,opt,gateway}
+sudo install -d -m 0755 "$root"/{usr,etc,proc,dev,sys,tmp,work,run,opt/codex/current,gateway}
 for name in lib lib64 bin sbin; do sudo ln -s "usr/$name" "$root/$name"; done
 printf '127.0.0.1 localhost\n' | sudo install -m 0644 /dev/stdin "$root/etc/hosts"
 ```
@@ -46,11 +46,11 @@ printf '127.0.0.1 localhost\n' | sudo install -m 0644 /dev/stdin "$root/etc/host
 | `@USER@` | 拥有 Qbot 正式仓库并与 AstrBot 同 UID 的宿主机用户 |
 | `@REPO@` | 仅指向正式 Qbot 仓库，不通过链接 |
 | `@DATA@` | 已初始化的 Qbot 插件数据目录，建议 0700 |
-| `@CLI@` | Codex 发行版所在的真实目录，包含 bin/codex 和 codex-resources/bwrap |
+| `@CLI@` | 推荐 `/opt/codex/current`，由 root 维护的软链接，指向包含 `bin/codex` 和 `codex-resources/bwrap` 的版本目录 |
 | `@MODEL@` | 网关公布的完整开发模型 ID |
 | `@PORT@` | 本地网关端口 |
 
-5. 核实该 CLI 的 bwrap 已受系统支持。AppArmor 使用实际路径匹配，升级 CLI 后要核对路径和配置。不要关闭全局安全机制。用 `systemd-analyze verify` 检查单元，把核对过的单元放在 `/etc/systemd/system` 下，然后运行以下命令。
+5. 核实该 CLI 的 bwrap 已受系统支持。AppArmor 按实际路径匹配。若使用版本目录，限定规则只匹配 root 管理的 `/opt/codex/{current,[0-9]*.[0-9]*.[0-9]*}/codex-resources/bwrap`，保持系统其余限制。用 `systemd-analyze verify` 检查单元，把核对过的单元放在 `/etc/systemd/system` 下，然后运行以下命令。
 
 ```sh
 sudo systemctl daemon-reload
@@ -61,6 +61,8 @@ systemctl is-active qbot-codex.service qbot-codex-worker.socket
 6. 确认插件数据目录的 `codex.sock` 属于指定 UID，权限为 0600。用 QQ 管理员私聊发送 `/codex 帮助`，然后让它只读报告插件版本号。验证完成后才发送开发需求。可在测试仓库验证应用和冲突处理。
 
 ## 更新、撤销和清理
+
+更新 CLI 时先校验发行包，将新版本解压到独立的、仅 root 可写的版本目录。宿主机和工作进程共用 `/opt/codex/current`。记录旧链接目标，确认没有运行中的任务，再在同一目录用临时软链接和 `mv -T` 原子替换 `current`。每个新任务启动时只读挂载当前版本。目录结构不变时无需改动单元或重启服务。分别在宿主机和隔离环境验证 `codex --version` 与 `codex sandbox -- /bin/echo OK`，失败时用同样方式切回旧版本。
 
 插件和宿主机服务分别安装。切换到 `qbot/` 包目录时，先确认开发服务能将包内模块纳入快照。使用目标版本的 [codex_patch.py](../scripts/codex_patch.py) 更新路径规则。核对 `qbot/permissions.py`、`qbot/commands/codex.py` 和包初始化文件仍为只读。
 
