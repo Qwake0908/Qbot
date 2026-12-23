@@ -20,6 +20,7 @@ _MODELS = {
     "minimax-cn/MiniMax-M4": _LEVELS,
     "minimax-cn/MiniMax-M3.1-Flash": _LEVELS,
     "codex/gpt-6.3-astra": _LEVELS,
+    "openai/gpt-6.3-astra": _LEVELS,
     "codex/gpt-6.2-astra": _LEVELS,
     "codex/gpt-6.2-sol": _LEVELS,
     "codex/gpt-6.1-terra": _LEVELS,
@@ -48,6 +49,13 @@ def _effective(value: object, levels: tuple[str, ...]) -> str:
 class ChatModel:
     provider: Provider
     name: str
+
+    def label(self, *, full: bool = False) -> str:
+        if self.name in ("codex/gpt-6.3-astra", "openai/gpt-6.3-astra"):
+            if self.provider.provider_config.get("provider_source_id") == "magpie":
+                route = "Codex 订阅" if self.name.startswith("codex/") else "OpenAI API 按量计费"
+                return f"GPT-6.3 Astra（{route}）"
+        return self.name if full else self.name.rsplit("/", 1)[-1]
 
     @property
     def levels(self) -> tuple[str, ...]:
@@ -116,7 +124,7 @@ class ChatEffort:
             elif saved in _LEVELS and saved != level:
                 detail = f"（当前模型不支持已保存的 {saved}，使用默认值）"
             return (
-                f"{model.name} 当前思考等级为 {level}{detail}。\n"
+                f"{model.label(full=True)} 当前思考等级为 {level}{detail}。\n"
                 f"可选 {options}。\n/effort 档位 设置，/effort default 恢复默认。"
             )
         choice = args[0].lower()

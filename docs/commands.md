@@ -70,6 +70,8 @@
 
 `/model` 沿用 AstrBot 的聊天模型序号，不调整全局设置、语音识别或语音合成。若 `/model` 与 `/状态` 显示不同，请检查角色卡的 `[model]`。
 
+通过 Magpie 同时接入 GPT-6.3 Astra 的两条路由时，`/model`、切换确认、`/状态` 和 `/effort` 会标明「Codex 订阅」或「OpenAI API 按量计费」。按当前菜单序号选择。切换到 API 后，该会话使用这条路由的请求会产生 API 费用。
+
 DeepSeek-Flash 支持 `low`、`high`、`max`。已接入的 GPT 和 MiniMax 还支持 `medium`、`xhigh`。如果切换后的模型不支持已存档位，本次使用 `high`，切回时恢复原档位。
 
 档位通过 AstrBot 会话标识的 SHA-256 摘要保存在插件键值存储中。重载后仍有效，不改变推理过程展示或开发任务。仅对来源 ID 为 `magpie`、列入[模型清单](../qbot/chat/effort.py)且尚无后缀的模型附加 [Magpie 档位后缀](https://github.com/yetone/magpie/blob/v0.1.6574/internal/gateway/tiereffort_test.go)，原有搜索选项保持不变。

@@ -213,7 +213,7 @@ async def status_text(event: AstrMessageEvent, plugin: QbotPlugin) -> str:
     tools = []
     if model:
         level = await plugin.effort.level(event, model)
-        name = model.name.rsplit("/", 1)[-1]
+        name = model.label()
         if not name or not name.isprintable():
             name = "未知"
         if len(name) > 50:

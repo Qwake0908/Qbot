@@ -5,6 +5,7 @@ from astrbot.api.provider import Provider, ProviderType
 from astrbot.api.star import Context
 
 from ..roles.persona import Persona
+from .effort import ChatModel
 
 
 async def handle_model(
@@ -25,7 +26,7 @@ async def handle_model(
         current = await context.get_using_provider_async(umo=umo)
         lines = ["聊天模型（/model 序号）"]
         for index, provider in enumerate(providers, 1):
-            label = provider.get_model().rsplit("/", 1)[-1]
+            label = ChatModel(provider, provider.get_model()).label()
             marker = " ✓" if provider is current else ""
             lines.append(f"{index}. {label}{marker}")
         if note:
@@ -50,4 +51,5 @@ async def handle_model(
         umo=umo,
     )
     # AstrBot holds the old provider in this message's configuration snapshot.
-    return f"当前会话已选择 {selected.get_model()}。" + (note or "下一条消息生效。")
+    label = ChatModel(selected, selected.get_model()).label(full=True)
+    return f"当前会话已选择 {label}。" + (note or "下一条消息生效。")

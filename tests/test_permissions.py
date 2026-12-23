@@ -495,6 +495,38 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(change_provider.await_count, 3)
         self.assertEqual(self.plugin.put_kv_data.await_count, 2)
 
+    async def test_astra_routes_keep_distinct_labels_and_session_ids(self):
+        self.status_setup()
+        ctx = self.plugin.context
+        ctx.provider_manager = Mock(set_provider=AsyncMock())
+        self.plugin._persona = AsyncMock(return_value=None)
+        routes = ("codex", "openai")
+        labels = ("GPT-6.3 Astra（Codex 订阅）", "GPT-6.3 Astra（OpenAI API 按量计费）")
+        providers = []
+        for route in routes:
+            provider = Mock(spec=self.entry.Provider)
+            provider.provider_config = {"provider_source_id": "magpie"}
+            provider.get_model.return_value = f"{route}/gpt-6.3-astra"
+            provider.meta.return_value.id = f"magpie/{route}/gpt-6.3-astra"
+            providers.append(provider)
+        ctx.get_all_providers.return_value = providers
+        for i, provider in enumerate(providers):
+            ctx.get_using_provider_async.return_value = provider
+            menu = await self.invoke(self.event("model"))
+            self.assertIn(f"{i + 1}. {labels[i]} ✓", menu)
+            self.assertIn(labels[1 - i], menu)
+            self.assertEqual(menu.count("✓"), 1)
+            event = self.event(f"model {i + 1}")
+            self.assertIn(labels[i], await self.invoke(event))
+            selected = ctx.provider_manager.set_provider.await_args.kwargs
+            self.assertEqual(selected["provider_id"], provider.meta().id)
+            self.assertEqual(selected["umo"], event.unified_msg_origin)
+            self.assertIn(labels[i], await self.invoke(self.event("状态")))
+            self.assertIn(labels[i], await self.invoke(self.event("effort")))
+            req = self.entry.ProviderRequest()
+            await self.plugin.apply_effort(self.event("问题"), req)
+            self.assertEqual(req.model, f"{routes[i]}/gpt-6.3-astra:high")
+
     async def test_model_switch_acknowledges_write_with_old_message_snapshot(self):
         ctx = self.plugin.context
         first = Mock(spec=self.entry.Provider)
