@@ -28,6 +28,10 @@ Qbot 可以单独使用。需要这些工具时，在 AstrBot 配置 Magpie 的 
 
 上表的服务名用于确定 AstrBot 工具名。例如图片搜索为 `mcp__magpie_hub__qbot_images__search`，统计为 `mcp__magpie_hub__run_code`。角色规则中的 `mcp__zhihu__hot_list` 和 `mcp__magpie_hub__qbot_zhihu__hot_list` 等价，站内和全网搜索也适用，禁用优先。模型提供商自带的联网能力由上游管理。
 
+[`/生图模型`](commands.md#生图模型) 读取当前会话中 `generate_image` 的 `model.enum`。修改 Magpie 授权后，重新连接 AstrBot 中的 `magpie_image` 以刷新清单。未提供枚举、角色禁用了该工具或调用者无权使用时，菜单不列出模型。
+
+会话偏好只作用于新建的生图请求。用户临时指定其他模型时，聊天模型可以传入本次的 `model`。省略参数时，Qbot 补入已保存且仍在清单内的模型 ID。没有偏好或原选项已下线时，交由 Magpie 选择默认值。查询已有任务始终沿用原任务 ID。
+
 ## 公网访问回退
 
 在 AstrBot 的 Qbot 插件配置中，把 `web_fallback_proxy` 设为受信任的 `socks5://IP:端口` 并重载插件。留空关闭。需要 AstrBot 自带的 `httpx[socks]`。代理地址由运维人员配置，消息和模型参数不能选择出口。

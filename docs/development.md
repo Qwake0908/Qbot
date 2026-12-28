@@ -10,7 +10,7 @@
 | 指令、菜单和状态页 | [qbot/commands/](../qbot/commands/) 下的 `info.py`、`roles.py`、`users.py` 和 `codex.py` |
 | 谁能操作 | [qbot/permissions.py](../qbot/permissions.py) 统一判断用户等级、平台和会话权限 |
 | 选择模型、设置思考等级、限制私聊任务创建 | [qbot/chat/](../qbot/chat/) 下的 `models.py`、`effort.py` 和 `tasks.py` |
-| 搜索、统计与图片发送 | [magpie.py](../qbot/chat/magpie.py) 按本轮工具清单适配 MCP，[pictures.py](../qbot/chat/pictures.py) 核验图片并管理临时文件。部署见 [Magpie 工具](magpie.md) |
+| 搜索、统计与图片发送 | [magpie.py](../qbot/chat/magpie.py) 适配 MCP，[image_models.py](../qbot/chat/image_models.py) 处理会话的生图偏好，[pictures.py](../qbot/chat/pictures.py) 核验图片并管理临时文件。部署见 [Magpie 工具](magpie.md) |
 | 公网下载与附件 | [web.py](../qbot/chat/web.py) 校验地址和切换线路，[pages.py](../qbot/chat/pages.py) 提取正文，[attachments.py](../qbot/chat/attachments.py) 预取附件并调用原生发送工具 |
 | 角色的加载与可见性 | [qbot/roles/](../qbot/roles/) 下的 `persona.py` 解析角色卡，`access.py` 校验规则，`sessions.py` 保存选择 |
 | 角色的素材、存档和技能 | [tools.py](../qbot/roles/tools.py) 读取素材，[state.py](../qbot/roles/state.py) 与 [store.py](../qbot/roles/store.py) 管理存档，[skills.py](../qbot/roles/skills.py) 选择清单 |

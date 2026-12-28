@@ -1,16 +1,18 @@
-"""Read-only command help and current session capabilities."""
+"""Command help, session capabilities and image model selection."""
 
 from __future__ import annotations
 
 import re
 from typing import TYPE_CHECKING
 
+from astrbot.api import FunctionTool
 from astrbot.api.agents import AgentContextWrapper, AstrAgentContext
 from astrbot.api.event import AstrMessageEvent
 from astrbot.api.platform import MessageType
 
 from ..chat import magpie
 from ..chat.effort import ChatModel
+from ..chat.image_models import ImageModels, image_label, preference_key
 from ..permissions import Action, Permissions, Role
 from ..roles.persona import Persona, role_label
 from ..qq.policy import TEXT_LIMIT
@@ -26,6 +28,7 @@ def help_text(event: AstrMessageEvent, permissions: Permissions) -> str:
     if rank is None:
         return "无法核验当前账号的身份。"
     group = event.get_message_type() == MessageType.GROUP_MESSAGE
+    editable = permissions.can_adjust_chat(event)
     lines = [
         f"Qbot · {rank.value} · {'群聊' if group else '私聊'}",
         "/帮助 指令  /状态 配置",
@@ -33,13 +36,14 @@ def help_text(event: AstrMessageEvent, permissions: Permissions) -> str:
         "/角色列表 [页码]  /当前角色",
     ]
     if event.get_platform_name() in PLATFORMS:
-        lines.append("/长图样式 [名称或默认]" if permissions.can_adjust_chat(event) else "/长图样式")
+        lines.append("/长图样式 [名称或默认]" if editable else "/长图样式")
+    lines.append("/生图模型 [序号或名称]" if editable else "/生图模型")
     if permissions.can_switch_role(event):
         lines.append("/切换角色 标识或默认")
-    if permissions.can_adjust_chat(event):
-        lines.extend(["/model [序号] 模型", "/effort [档位] 思考等级"])
+    if editable:
+        lines.extend(["/model 聊天模型", "/effort 思考等级"])
     if rank.allows(Action.CONFIGURE_BOT):
-        lines.append("/provider [序号] 提供商")
+        lines.append("/provider 提供商")
     if rank.allows(Action.MANAGE_ADVANCED_USERS):
         target = "@成员" if group else "UID"
         lines.extend([
@@ -83,9 +87,15 @@ def _selected(tool, selection: list | None) -> bool:
     )
 
 
+def _supports_tools(model: ChatModel) -> bool:
+    modalities = model.provider.provider_config.get("modalities")
+    return not isinstance(modalities, list) or not modalities or "tool_use" in modalities
+
+
 async def _registered(
-    plugin: QbotPlugin, event: AstrMessageEvent, role: Persona | None, config: dict
-) -> list[str]:
+    plugin: QbotPlugin, event: AstrMessageEvent, role: Persona | None, config: dict,
+    *, only: str | None = None,
+) -> dict[str, FunctionTool]:
     context = plugin.context
     selection = None
     # Qbot's blank Skill profiles cannot override the native tool list.
@@ -97,8 +107,10 @@ async def _registered(
                 selection = profile.get("tools")
     owners = {p.module_path: p for p in context.get_all_stars() if p.module_path}
     caller = AgentContextWrapper(context=AstrAgentContext(context=context, event=event))
-    names = []
+    tools = {}
     for tool in context.get_llm_tool_manager().get_full_tool_set().tools:
+        if only and tool.name != only:
+            continue
         if not tool.active or (role and not role.allows_tool(tool.name)):
             continue
         owner = owners.get(tool.handler_module_path)
@@ -111,9 +123,54 @@ async def _registered(
         ):
             continue
         if _selected(tool, selection) and await tool.check_permission(caller) is None:
-            names.append(tool.name)
-    active = set(names)
-    return sorted(name for name in active if magpie.available(name, active))
+            tools[tool.name] = tool
+    active = set(tools)
+    return {name: tools[name] for name in sorted(active) if magpie.available(name, active)}
+
+
+async def image_model_text(event: AstrMessageEvent, plugin: QbotPlugin) -> str:
+    permissions = plugin.permissions
+    key = preference_key(event)
+    audience = permissions.audience(event)
+    if not key or not (audience.group or audience.user):
+        return "无法核验当前会话。"
+    scope = "本群" if audience.group else "本私聊"
+    sender = event.get_sender_id()
+    args = event.get_message_str().split(maxsplit=1)
+    value = args[1].strip() if len(args) == 2 else ""
+    editable = permissions.can_adjust_chat(event)
+    if value and not editable:
+        return "仅高级用户和管理员可修改生图模型。"
+    if value.casefold() in ("默认", "default"):
+        await plugin.delete_kv_data(key)
+        return f"{scope}生图已恢复跟随 Magpie 默认模型。"
+
+    role = await plugin._persona(event)
+    config = plugin.context.get_config(umo=event.unified_msg_origin)
+    if not config.get("provider_settings", {}).get("enable", True):
+        return "当前会话未启用模型。"
+    model = await plugin.effort.current(event, role)
+    if not model or not _supports_tools(model):
+        return "当前聊天模型不支持生图工具。"
+    tools = await _registered(plugin, event, role, config, only=magpie.GENERATE)
+    catalog = ImageModels.from_tool(tools.get(magpie.GENERATE))
+    saved = None if value else await catalog.saved(plugin, event)
+    if (
+        key != preference_key(event)
+        or sender != event.get_sender_id()
+        or audience != permissions.audience(event)
+        or editable != permissions.can_adjust_chat(event)
+    ):
+        return "会话或权限已变化，请重新操作。"
+    if not catalog.choices:
+        return "当前会话没有可选的生图模型。"
+    if not value:
+        return catalog.menu(saved, editable)
+    selected = catalog.select(value)
+    if selected is None:
+        return "未修改。请用 /生图模型 查看序号和名称，或用 /生图模型 默认 恢复默认。"
+    await plugin.put_kv_data(key, selected)
+    return f"{scope}默认使用 {image_label(selected)} 生图。单次指定其他模型不会更改此设置。"
 
 
 async def _tools(
@@ -123,11 +180,9 @@ async def _tools(
     model: ChatModel,
     rank: Role,
     config: dict,
-) -> list[str]:
-    provider = model.provider.provider_config
-    modalities = provider.get("modalities")
-    if isinstance(modalities, list) and modalities and "tool_use" not in modalities:
-        return []
+) -> tuple[list[str], FunctionTool | None]:
+    if not _supports_tools(model):
+        return [], None
     settings = config.get("provider_settings", {})
     group = event.get_message_type() == MessageType.GROUP_MESSAGE
     names = []
@@ -160,6 +215,7 @@ async def _tools(
             labels.append("网页搜索")
         else:
             labels.append(_LABELS[name])
+    registered = {}
     try:
         registered = await _registered(plugin, event, role, config)
     except Exception as exc:
@@ -169,18 +225,26 @@ async def _tools(
         for name in registered:
             if re.fullmatch(r"[\w.:-]{1,128}", name):
                 labels.append(_LABELS.get(name, name))
-    return list(dict.fromkeys(labels))
+    return list(dict.fromkeys(labels)), registered.get(magpie.GENERATE)
 
 
 def _page(lines: list[str], tools: list[str], page: int) -> str:
-    pages = ["\n".join(lines) + "\n可用工具 "]
+    # Leave room for the next-page command even with long model IDs.
+    limit = TEXT_LIMIT - 20
+    pages = [""]
+    for line in lines:
+        if len(line) > limit:
+            line = line[:limit - 1] + "…"
+        if len(pages[-1]) + 1 + len(line) > limit and pages[-1]:
+            pages.append("")
+        pages[-1] += ("\n" if pages[-1] else "") + line
+    prefix = "\n可用工具 "
     for label in tools or ["无"]:
-        # Reserve space for the next-page command and a separator.
-        if len(pages[-1]) + len(label) + 1 > TEXT_LIMIT - 20:
-            pages.append("可用工具 ")
-        if not pages[-1].endswith(" "):
-            pages[-1] += "、"
-        pages[-1] += label
+        if len(pages[-1]) + len(prefix) + len(label) > limit:
+            pages.append("可用工具 " + label)
+        else:
+            pages[-1] += prefix + label
+        prefix = "、"
     if not 1 <= page <= len(pages):
         return f"状态共 {len(pages)} 页。"
     text = pages[page - 1]
@@ -225,7 +289,11 @@ async def status_text(event: AstrMessageEvent, plugin: QbotPlugin) -> str:
         extra = model.provider.provider_config.get("custom_extra_body") or {}
         if isinstance(extra.get("web_search_options"), dict):
             lines.append("模型联网搜索 已开启")
-        tools = await _tools(plugin, event, role, model, rank, config)
+        tools, generate = await _tools(plugin, event, role, model, rank, config)
+        catalog = ImageModels.from_tool(generate)
+        if catalog.choices:
+            saved = await catalog.saved(plugin, event)
+            lines.append("生图模型 " + catalog.summary(saved))
     else:
         lines.extend(["模型 不可用", "思考等级 暂无法确认"])
     if (

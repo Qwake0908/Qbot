@@ -9,6 +9,7 @@ from astrbot.api import FunctionTool, ToolSet, logger
 
 from ..qq.illustrations import MAX_IMAGES
 from ..roles.persona import ZHIHU
+from .image_models import ImageModels
 from .pages import page_text
 from .pictures import ORIGINALS, find_pictures, temporary_file
 
@@ -49,8 +50,20 @@ class _MagpieTool(FunctionTool):
         self.native = native
 
 
+async def image_preference(plugin, event, req) -> str | None:
+    if not req.func_tool:
+        return None
+    try:
+        catalog = ImageModels.from_tool(req.func_tool.get_tool(GENERATE))
+        saved = await catalog.saved(plugin, event)
+    except Exception as exc:
+        logger.warning("Qbot 读取生图模型失败，跟随默认（%s）。", type(exc).__name__)
+        return None
+    return saved if saved in catalog.choices else None
+
+
 class ImageGeneration(_MagpieTool):
-    def __init__(self, native):
+    def __init__(self, native, saved: str | None = None):
         super().__init__(
             native,
             ("仅用于用户要求创作或修改图片。找已有图片用图片搜索。"
@@ -59,7 +72,19 @@ class ImageGeneration(_MagpieTool):
             "用 send_message_to_user 的 image.path 发送缓存图片。",
         )
 
+        self.saved = saved if native.name == GENERATE else None
+        if self.saved:
+            self.parameters = deepcopy(native.parameters)
+            model = self.parameters["properties"]["model"]
+            model["default"] = self.saved
+            model["description"] = (
+                f"本会话默认使用 {self.saved}。仅当用户本轮明确指定其他生图模型时填写其 ID，"
+                "否则省略此参数。单次指定不改变会话默认值。"
+            )
+
     async def call(self, context, **kwargs):
+        if self.saved and not str(kwargs.get("model") or "").strip():
+            kwargs["model"] = self.saved
         result = await self.native.call(context, **kwargs)
         if isinstance(result, str) or result.isError:
             return result
@@ -227,7 +252,7 @@ def use_originals(event, args: dict) -> None:
     args["messages"] = messages
 
 
-def adapt_magpie(req, web=None) -> None:
+def adapt_magpie(req, web=None, *, image_model: str | None = None) -> None:
     tools = req.func_tool
     if not tools or not any(t.name.startswith(_SERVERS) for t in tools):
         return
@@ -243,8 +268,9 @@ def adapt_magpie(req, web=None) -> None:
             tool = WebFetch(tool, web)
         elif name == IMAGES and not isinstance(tool, ImageSearch):
             tool = ImageSearch(tool, web)
-        elif name in (GENERATE, RESULT) and not isinstance(tool, ImageGeneration):
-            tool = ImageGeneration(tool)
+        elif name in (GENERATE, RESULT):
+            native = tool.native if isinstance(tool, ImageGeneration) else tool
+            tool = ImageGeneration(native, image_model)
         elif name == CODE and not isinstance(tool, Statistics):
             tool = Statistics(tool)
         selected.append(tool)

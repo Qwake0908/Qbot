@@ -50,7 +50,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
             set(self.commands),
             {
                 "帮助", "状态", "权限", "高级用户列表", "添加高级用户", "移除高级用户",
-                "切换角色", "角色列表", "当前角色", "codex", "effort", "model", "长图样式",
+                "切换角色", "角色列表", "当前角色", "codex", "effort", "model", "长图样式", "生图模型",
             },
         )
 
@@ -154,7 +154,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(self.plugin.command_index.replies), 1)
 
     async def test_help_tracks_current_permissions_and_chat_scope(self):
-        common = {"/长图样式", "/权限", "/帮助", "/状态", "/当前角色", "/角色列表", "/sid"}
+        common = {"/生图模型", "/长图样式", "/权限", "/帮助", "/状态", "/当前角色", "/角色列表", "/sid"}
         settings = {"/model", "/effort"}
         switch = {"/切换角色"}
         management = {"/高级用户列表", "/添加高级用户", "/移除高级用户", "/provider"}
@@ -169,6 +169,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
             for name in restricted - allowed:
                 self.assertNotIn(name, reply)
             self.assertEqual("/长图样式 [名称或默认]" in reply, "/model" in allowed)
+            self.assertEqual("/生图模型 [序号或名称]" in reply, "/model" in allowed)
             if "/codex" in allowed:
                 self.assertIn("/codex 帮助", reply)
 
@@ -324,6 +325,201 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
             tool.handler.assert_not_called()
         self.plugin.put_kv_data.assert_not_awaited()
         self.provider.text_chat.assert_not_called()
+
+    def image_setup(self):
+        manager = self.status_setup()
+        self.store = {}
+        self.plugin.get_kv_data.side_effect = self.store.get
+        self.plugin.put_kv_data.side_effect = self.store.__setitem__
+        self.plugin.delete_kv_data = AsyncMock(side_effect=lambda key: self.store.pop(key, None))
+        self.mag = importlib.import_module(f"{self.entry.__package__}.qbot.chat.magpie")
+        self.models = ["codex/gpt-image-2", "minimax-cn/MiniMax-H3-Image",
+                       "grok/grok-imagine-image-quality"]
+        self.schema_model = {
+            "type": "string", "enum": list(self.models),
+            "description": "Image model (now codex/gpt-image-2).",
+        }
+        self.generate = self.entry.FunctionTool(
+            name=self.mag.GENERATE, description="native",
+            parameters={"type": "object", "properties": {"model": self.schema_model}},
+            handler=AsyncMock(return_value="sent"),
+        )
+        manager.func_list.append(self.generate)
+        return manager
+
+    async def test_image_model_menu_permissions_and_group_adapters(self):
+        self.image_setup()
+        member = self.event("生图模型", sender=USER, group=GROUP)
+        menu = await self.invoke(member)
+        self.assertIn("1. GPT Image 2 ✓", menu)
+        self.assertIn("2. MiniMax H3 Image", menu)
+        self.assertIn("3. Grok Imagine", menu)
+        self.assertNotIn("/生图模型", menu)
+        self.assertLessEqual(len(menu), 200)
+        choose = self.event("生图模型 gRoK", sender=USER, group=GROUP)
+        self.assertIn("仅高级用户", await self.invoke(choose))
+        await self.invoke(self.event("添加高级用户 " + USER))
+        self.assertIn("本群默认使用 Grok", await self.invoke(choose))
+        self.assertEqual(list(self.store.values()), [self.models[2]])
+        self.assertRegex(next(iter(self.store)), r"^image_model_v1_[0-9a-f]{64}$")
+        for webhook in (False, True):
+            msg = await self.qq_group("生图模型", [], webhook=webhook)
+            self.assertIn("Grok Imagine ✓", await self.invoke(msg))
+            result = await self.plugin.image_model_command(msg)
+            self.assertFalse(result.use_t2i_)
+        status = await self.invoke(self.event("状态", sender=OTHER, group=GROUP))
+        self.assertIn("生图模型 Grok Imagine", status)
+        await self.invoke(self.event("移除高级用户 " + USER))
+        reset = self.event("生图模型 默认", sender=USER, group=GROUP)
+        self.assertIn("仅高级用户", await self.invoke(reset))
+        self.assertIn("Grok Imagine ✓", await self.invoke(member))
+        reset.role = "admin"
+        self.assertIn("跟随", await self.invoke(reset))
+        self.assertFalse(self.store)
+        self.generate.handler.assert_not_called()
+        self.provider.text_chat.assert_not_called()
+
+    async def test_image_choices_persist_by_id_across_sessions_and_reload(self):
+        self.image_setup()
+        self.assertIn("H3", await self.invoke(self.event("生图模型 2")))
+        self.assertIn("Grok", await self.invoke(self.event("生图模型 Grok", group=ADMIN)))
+        self.schema_model["enum"].reverse()
+        old = self.plugin
+        self.plugin = self.entry.QbotPlugin(old.context, old.config)
+        self.plugin.data_dir = old.data_dir
+        self.plugin.get_kv_data = old.get_kv_data
+        self.assertIn("2. MiniMax H3 Image ✓", await self.invoke(self.event("生图模型")))
+        other = self.event("生图模型", sender=USER, group=ADMIN)
+        other.session.session_id = "isolated-member"
+        self.assertIn("1. Grok Imagine ✓", await self.invoke(other))
+        for event in (self.event("生图模型", group=OTHER), self.event("生图模型", sender=USER),
+                      self.event("生图模型", platform="telegram")):
+            self.assertIn("跟随默认", await self.invoke(event))
+        self.assertEqual(len(self.store), 2)
+
+    async def test_image_generation_uses_session_default_and_one_time_override(self):
+        from copy import deepcopy
+        from astrbot.api.agents import AgentContextWrapper, AstrAgentContext
+
+        manager = self.image_setup()
+        registry = manager.get_full_tool_set()
+        shared = deepcopy(self.generate.parameters)
+        self.plugin.context.provider_manager = Mock()
+        self.assertIn("Grok", await self.invoke(self.event("生图模型 Grok", group=GROUP)))
+        self.assertIn("H3", await self.invoke(self.event("生图模型 H3")))
+
+        async def prepare(group, question):
+            event = self.event(question, group=group)
+            context = AgentContextWrapper(context=AstrAgentContext(self.plugin.context, event))
+            req = self.entry.ProviderRequest(model="chat", func_tool=registry, prompt=question)
+            await self.plugin.filter_command_context(event, req)
+            self.assertEqual(req.model, "chat")
+            return req.func_tool.get_tool(self.mag.GENERATE), context
+
+        (group, ctx), (private, person) = await asyncio.gather(
+            prepare(GROUP, "画一只猫"), prepare("", "画一只猫")
+        )
+        self.assertEqual(group.parameters["properties"]["model"]["default"], self.models[2])
+        self.assertEqual(private.parameters["properties"]["model"]["default"], self.models[1])
+        self.assertEqual(self.generate.parameters, shared)
+        await group.call(ctx, prompt="cat", size="1:1")
+        self.generate.handler.assert_awaited_with(
+            ctx.context.event, model=self.models[2], prompt="cat", size="1:1"
+        )
+        await private.call(person, prompt="cat")
+        self.generate.handler.assert_awaited_with(
+            person.context.event, model=self.models[1], prompt="cat"
+        )
+        once, ctx = await prepare(GROUP, "这次用 H3 画一朵花")
+        await once.call(ctx, model=self.models[1], prompt="rose")
+        self.generate.handler.assert_awaited_with(
+            ctx.context.event, model=self.models[1], prompt="rose"
+        )
+        next_turn, ctx = await prepare(GROUP, "再画一只小狗")
+        await next_turn.call(ctx, prompt="dog")
+        self.generate.handler.assert_awaited_with(
+            ctx.context.event, model=self.models[2], prompt="dog"
+        )
+        self.assertEqual(self.plugin.put_kv_data.await_count, 2)
+        self.plugin.context.provider_manager.set_provider.assert_not_called()
+        self.schema_model["enum"].remove(self.models[2])
+        stale, ctx = await prepare(GROUP, "画个茶杯")
+        await stale.call(ctx, prompt="cup")
+        self.generate.handler.assert_awaited_with(ctx.context.event, prompt="cup")
+
+    async def test_image_models_use_current_tools_and_reject_invalid_names(self):
+        self.image_setup()
+        for bad in ("0", "-1", "4", "H3 2", "grok/other", "9" * 1000):
+            self.assertIn("未修改", await self.invoke(self.event("生图模型 " + bad)))
+        self.assertFalse(self.store)
+        for alias in ("h3", "MiniMax H3 Image", "H3 Image", self.models[1]):
+            self.assertIn("H3", await self.invoke(self.event("生图模型 " + alias)))
+        self.schema_model["enum"] = [self.models[0], "future/draw"]
+        query = self.event("生图模型")
+        menu = await self.invoke(query)
+        self.assertNotIn("H3", menu)
+        self.assertIn("原选择不可用", menu)
+        self.assertIn("GPT Image 2 ✓", menu)
+        self.assertIn("未修改", await self.invoke(self.event("生图模型 H3")))
+        self.assertIn("future/draw", await self.invoke(self.event("生图模型 2")))
+        self.schema_model.pop("enum")
+        self.assertIn("没有可选", await self.invoke(query))
+        self.assertIn("跟随", await self.invoke(self.event("生图模型 default")))
+        self.assertFalse(self.store)
+
+    async def test_image_model_respects_role_and_native_permissions(self):
+        manager = self.image_setup()
+        query = self.event("生图模型", sender=USER)
+        choose = self.event("生图模型 Grok")
+        self.generate.active = False
+        self.assertIn("没有可选", await self.invoke(choose))
+        self.generate.active = True
+        with patch.object(manager, "_check_tool_permission", AsyncMock(return_value="denied")):
+            self.assertNotIn("Grok", await self.invoke(query))
+            self.assertNotIn("生图模型", await self.invoke(self.event("状态")))
+            self.assertIn("没有可选", await self.invoke(choose))
+        self.provider.provider_config["modalities"] = ["text"]
+        self.assertIn("不支持", await self.invoke(choose))
+        self.provider.provider_config["modalities"] = ["text", "tool_use"]
+        self.plugin._persona = AsyncMock(return_value=self.entry.Persona(
+            "private", False, disable=(self.mag.GENERATE,)
+        ))
+        self.assertIn("没有可选", await self.invoke(choose))
+        self.assertFalse(self.store)
+
+    async def test_image_preference_is_not_kept_in_a_reused_tool_set(self):
+        manager = self.image_setup()
+        event = self.event("生图模型 Grok")
+        await self.invoke(event)
+        req = self.entry.ProviderRequest(func_tool=manager.get_full_tool_set())
+        for _ in range(2):
+            await self.plugin.filter_command_context(event, req)
+        tool = req.func_tool.get_tool(self.mag.GENERATE)
+        self.assertEqual(tool.parameters["properties"]["model"]["default"], self.models[2])
+        self.assertNotIsInstance(tool.native, self.mag.ImageGeneration)
+        await self.plugin.filter_command_context(self.event("画只猫", group=GROUP), req)
+        other = req.func_tool.get_tool(self.mag.GENERATE)
+        self.assertNotIn("default", other.parameters["properties"]["model"])
+        self.assertNotIn("default", self.schema_model)
+        self.assertEqual(tool.parameters["properties"]["model"]["default"], self.models[2])
+
+    async def test_image_model_untrusted_identity_or_permission_change(self):
+        self.image_setup()
+        for event in (self.event("生图模型 1", sender=""), self.event("生图模型 1", platform="")):
+            self.assertIn("无法核验", await self.invoke(event))
+        agent = self.event("生图模型 默认")
+        agent.source = "cron"
+        self.assertIn("无法核验", await self.invoke(agent))
+        event = self.event("生图模型 1", group=GROUP)
+
+        async def revoke(umo):
+            event.role = "member"
+            return self.provider
+
+        self.plugin.context.get_using_provider_async.side_effect = revoke
+        self.assertIn("权限已变化", await self.invoke(event))
+        self.plugin.put_kv_data.assert_not_awaited()
+        self.plugin.delete_kv_data.assert_not_awaited()
 
     async def test_status_only_shows_statistics_with_all_authorized_hub_tools(self):
         magpie = importlib.import_module(f"{self.entry.__package__}.qbot.chat.magpie")
@@ -785,8 +981,10 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         scheduler = PipelineScheduler(context)
         scheduler.stages = [process, respond]
         metadata = SimpleNamespace(plugin_id="demo", name="demo", display_name="Qbot")
-        self.status_setup()
-        for name, expected in (("权限", "管理员"), ("帮助", "/状态"), ("状态", "知乎热榜")):
+        self.image_setup()
+        for name, expected in (
+            ("权限", "管理员"), ("帮助", "/状态"), ("状态", "知乎热榜"), ("生图模型", "GPT Image 2 ✓"),
+        ):
             handler = self.commands[name]
             event = self.event(name)
             event.set_extra("activated_handlers", [handler])

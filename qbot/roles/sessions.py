@@ -1,34 +1,17 @@
 """Bind a validated role ID to one private account or shared group."""
 
-import hashlib
-import json
 from collections.abc import Awaitable, Callable
 
 from astrbot.api.event import AstrMessageEvent
-from astrbot.api.platform import MessageType
 from astrbot.api.star import Star
 
+from ..context.sessions import session_key
 from ..permissions import Permissions
 from .persona import _valid_name
 
 
 def _session_key(event: AstrMessageEvent) -> str | None:
-    if not isinstance(event, AstrMessageEvent):
-        return None
-    kind = event.get_message_type()
-    if kind == MessageType.FRIEND_MESSAGE:
-        target = event.get_sender_id()
-    elif kind == MessageType.GROUP_MESSAGE:
-        # AstrBot may isolate conversations by sender within the same group.
-        target = event.get_group_id()
-    else:
-        return None
-    platform = event.get_platform_id()
-    for value in (platform, target, event.get_session_id()):
-        if not isinstance(value, str) or not value or value.strip() != value:
-            return None
-    identity = json.dumps([platform, kind.value, target], separators=(",", ":"))
-    return "role_v1_" + hashlib.sha256(identity.encode()).hexdigest()
+    return session_key(event, "role")
 
 
 class RoleSessions:

@@ -12,13 +12,13 @@ from astrbot.api.star import Context, Star, StarTools
 
 from .qbot.chat.attachments import DeliveryTool, adapt_delivery, stage_reply
 from .qbot.chat.effort import ChatEffort
-from .qbot.chat.magpie import adapt_magpie, use_originals
+from .qbot.chat.magpie import adapt_magpie, image_preference, use_originals
 from .qbot.chat.models import handle_model
 from .qbot.chat.tasks import PrivateTaskTool
 from .qbot.chat.web import PublicWeb
 from .qbot.commands import roles
 from .qbot.commands.codex import handle_codex
-from .qbot.commands.info import help_text, status_text
+from .qbot.commands.info import help_text, image_model_text, status_text
 from .qbot.commands.users import handle_command
 from .qbot.context.commands import CommandIndex
 from .qbot.context.history import wrap_history
@@ -79,7 +79,8 @@ class QbotPlugin(Star):
     @filter.on_llm_request(priority=-105)
     async def filter_command_context(self, event: AstrMessageEvent, req: ProviderRequest) -> None:
         """Keep role restrictions and filter only tools available to this request."""
-        adapt_magpie(req, self.web)
+        model = await image_preference(self, event, req)
+        adapt_magpie(req, self.web, image_model=model)
         adapt_delivery(req, self.web, self._format_message)
         if self.config.get("exclude_commands_from_context", True):
             wrap_history(event, req, self.command_index)
@@ -165,6 +166,18 @@ class QbotPlugin(Star):
             await self.effort.apply(event, req)
         except Exception as exc:
             self.logger.warning("Qbot 未应用思考等级（%s）。", type(exc).__name__)
+
+    @filter.command("生图模型")
+    async def image_model_command(self, event: AstrMessageEvent) -> MessageEventResult:
+        """查看当前生图模型，高级用户和管理员可修改或恢复默认。"""
+        event.should_call_llm(True)
+        try:
+            async with asyncio.timeout(5):
+                text = await image_model_text(event, self)
+        except Exception as exc:
+            self.logger.warning("Qbot 生图模型操作失败（%s）。", type(exc).__name__)
+            text = "无法确认生图设置，请稍后用 /生图模型 查询。"
+        return _plain_reply(event, text)
 
     @filter.command("长图样式")
     async def card_theme_command(self, event: AstrMessageEvent) -> MessageEventResult:
