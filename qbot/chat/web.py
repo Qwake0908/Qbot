@@ -6,9 +6,11 @@ import json
 import logging
 import socket
 import ssl
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 from urllib.parse import urlsplit
+from weakref import WeakValueDictionary
 
 logger = logging.getLogger(__name__)
 _UNICAST_V6 = ipaddress.ip_network("2000::/3")
@@ -105,14 +107,21 @@ async def _get(url, address, proxy, limit):
 async def _remote_address(host, proxy):
     import httpx
 
-    # Only on local DNS failure. Send a hostname, never the requested URL.
-    query = httpx.URL("https://dns.google/resolve", params={"name": host, "type": "A"})
-    reply = await _get(query, "8.8.8.8", proxy, 65536)
-    if isinstance(reply, Resource):
-        answers = json.loads(reply.data).get("Answer", [])
-        addresses = [_public(row["data"]) for row in answers if row.get("type") == 1]
+    # The local resolver can return a routable but unrelated IP. Resolve again
+    # through the fallback route, sending only the hostname, never the URL.
+    for record, kind in (("A", 1), ("AAAA", 28)):
+        query = httpx.URL("https://dns.google/resolve", params={"name": host, "type": record})
+        reply = await _get(query, "8.8.8.8", proxy, 65536)
+        if not isinstance(reply, Resource):
+            break
+        result = json.loads(reply.data)
+        if result.get("Status", 0) != 0:
+            break
+        answers = result.get("Answer", [])
+        addresses = [_public(row["data"]) for row in answers if row.get("type") == kind]
         if addresses:
-            return addresses[0]
+            ttl = min(int(row.get("TTL", 0)) for row in answers)
+            return addresses[0], min(ttl, 60)
     raise socket.gaierror("Public DNS unavailable")
 
 
@@ -129,6 +138,38 @@ class PublicWeb:
             ipaddress.ip_address(endpoint.hostname)
         self.proxy = proxy or None
         self._slots = asyncio.Semaphore(6)
+        self._resolved = {}
+        self._locks = WeakValueDictionary()
+
+    async def _proxy_address(self, host, local):
+        import httpx
+
+        try:
+            literal = ipaddress.ip_address(host)
+        except ValueError:
+            literal = None
+        if literal is not None:
+            return _public(str(literal))
+
+        # A gallery often contains several links to the same CDN. Scope DNS
+        # fan-out and the short, positive-only cache to this plugin instance.
+        async with self._locks.setdefault(host, asyncio.Lock()):
+            cached = self._resolved.get(host)
+            if cached and cached[0] > time.monotonic():
+                return cached[1]
+            try:
+                async with asyncio.timeout(5):
+                    address, ttl = await _remote_address(host, self.proxy)
+            except (OSError, httpx.TransportError) as exc:
+                if not local:
+                    raise
+                logger.debug("Qbot 备用解析失败，使用已校验的公网地址（%s）。", type(exc).__name__)
+                return local
+            if ttl > 0:
+                if len(self._resolved) >= 128:
+                    self._resolved.pop(next(iter(self._resolved)))
+                self._resolved[host] = (time.monotonic() + ttl, address)
+            return address
 
     async def _read(self, url, proxy, limit):
         for _ in range(4):
@@ -139,7 +180,9 @@ class PublicWeb:
             except (socket.gaierror, TimeoutError):
                 if not proxy:
                     raise
-                address = await _remote_address(host, proxy)
+                address = None
+            if proxy:
+                address = await self._proxy_address(host, address)
             result = await _get(url, address, proxy, limit)
             if isinstance(result, Resource):
                 return result
@@ -164,5 +207,5 @@ class PublicWeb:
                     logger.debug("Qbot 公网直连失败，尝试备用出口（%s）。", type(exc).__name__)
             if not self.proxy:
                 raise ValueError("Fallback disabled")
-            async with asyncio.timeout(18 if large else 10):
+            async with asyncio.timeout(18):
                 return await self._read(url, self.proxy, limit)

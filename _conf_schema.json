@@ -28,7 +28,7 @@
     "description": "公网下载备用出口",
     "type": "string",
     "default": "",
-    "hint": "可选，填写受信任的 socks5://IP:端口。网页、图片、附件直连失败后尝试一次，解析失败时通过此出口查询 Google 公共 DNS。留空关闭。"
+    "hint": "可选，填写受信任的 socks5://IP:端口。网页、图片、附件直连失败后尝试一次，备用线路通过此出口查询 Google 公共 DNS。留空关闭。"
   },
   "skill_profiles": {
     "description": "按角色选择 AstrBot Skill 清单",

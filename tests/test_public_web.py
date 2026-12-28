@@ -79,6 +79,7 @@ class PublicWebTest(unittest.IsolatedAsyncioTestCase):
             get.assert_awaited_once()
 
     async def test_transport_errors_trigger_a_single_fallback(self):
+        self.enterContext(patch.object(web, "_remote_address", return_value=(ADDRESS, 60)))
         for exc in (TimeoutError(), ConnectionResetError(), self.httpx.ConnectError("reset")):
             with patch.object(web, "_get", side_effect=[exc, RESULT]) as get:
                 self.assertIs(await self.web.fetch(URL, 123), RESULT)
@@ -92,7 +93,7 @@ class PublicWebTest(unittest.IsolatedAsyncioTestCase):
                 await self.web.fetch(URL, 123)
             get.assert_awaited_once()
 
-    async def test_proxy_dns_only_after_failed_resolution_and_rechecks_ip(self):
+    async def test_proxy_dns_after_failed_resolution_rechecks_ip(self):
         self.address.side_effect = socket.gaierror()
         public = web.Resource(URL, "application/json", b'{"Answer":[{"type":1,"data":"8.8.8.8"}]}')
         private = web.Resource(URL, "application/json", b'{"Answer":[{"type":1,"data":"10.1.2.3"}]}')
@@ -109,6 +110,7 @@ class PublicWebTest(unittest.IsolatedAsyncioTestCase):
             get.assert_awaited_once()
 
     async def test_redirects_checked_on_both_routes(self):
+        self.enterContext(patch.object(web, "_remote_address", return_value=(ADDRESS, 60)))
         for only in (False, True):
             for redirect in (
                 "http://example.org/path", "https://internal.local/x", "https://example.org:22/",
@@ -166,6 +168,7 @@ class PublicWebTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(calls), 2)
 
     async def test_gateway_failure_retries_but_access_denials_are_final(self):
+        self.enterContext(patch.object(web, "_remote_address", return_value=(ADDRESS, 60)))
         for code in (401, 403, 404, 429, 502, 503, 504):
             with (
                 patch.object(self.httpx, "AsyncHTTPTransport") as constructor,
@@ -184,3 +187,74 @@ class PublicWebTest(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaises(ValueError):
                         await self.web.fetch(URL, 4)
                     send.assert_awaited_once()
+
+    async def test_unreachable_public_answer_is_replaced_for_the_whole_gallery(self):
+        remote = "1.1.1.1"
+        calls = []
+        dns = web.Resource(
+            URL, "application/json",
+            b'{"Answer":[{"type":1,"data":"1.1.1.1","TTL":600}]}',
+        )
+        in_flight = 0
+        all_ready = asyncio.Event()
+
+        async def send(url, address, proxy, limit):
+            nonlocal in_flight
+            calls.append((url.host, address, proxy))
+            if not proxy:
+                in_flight += 1
+                if in_flight == 3:
+                    all_ready.set()
+                raise ConnectionResetError
+            if url.host == "dns.google":
+                await asyncio.wait_for(all_ready.wait(), 1)
+                return dns
+            return RESULT
+
+        with patch.object(web, "_get", send):
+            start = web.time.monotonic()
+            await asyncio.gather(*(self.web.fetch(URL + str(i), 300) for i in range(3)))
+            self.assertEqual(calls.count(("example.org", ADDRESS, None)), 3)
+            self.assertEqual(calls.count(("dns.google", "8.8.8.8", PROXY)), 1)
+            self.assertEqual(calls.count(("example.org", remote, PROXY)), 3)
+            self.assertLessEqual(self.web._resolved["example.org"][0], web.time.monotonic() + 60)
+            self.web._resolved["example.org"] = (start - 1, remote)
+            await self.web.fetch(URL, 300, proxy_only=True)
+            self.assertEqual(calls.count(("dns.google", "8.8.8.8", PROXY)), 2)
+
+    async def test_dns_network_failure_uses_validated_address_but_never_a_private_answer(self):
+        with (
+            patch.object(web, "_remote_address", side_effect=TimeoutError),
+            patch.object(web, "_get", return_value=RESULT) as get,
+        ):
+            self.assertIs(await self.web.fetch(URL, 200, proxy_only=True), RESULT)
+            self.assertEqual(get.await_args.args[1:3], (ADDRESS, PROXY))
+            self.address.side_effect = socket.gaierror()
+            with self.assertRaises(TimeoutError):
+                await self.web.fetch(URL, 200, proxy_only=True)
+            get.assert_awaited_once()
+        self.address.side_effect = None
+        private = web.Resource(URL, "application/json", b'{"Answer":[{"type":1,"data":"127.0.0.1"}]}')
+        with patch.object(web, "_get", return_value=private) as get:
+            with self.assertRaises(ValueError):
+                await self.web.fetch(URL, 200, proxy_only=True)
+            get.assert_awaited_once()
+
+    async def test_literal_bypasses_dns_and_ipv6_only_sites_have_a_fallback(self):
+        with (
+            patch.object(web, "_remote_address") as lookup,
+            patch.object(web, "_get", return_value=RESULT) as get,
+        ):
+            await self.web.fetch("https://1.1.1.1/", 400, proxy_only=True)
+            lookup.assert_not_awaited()
+            self.assertEqual(get.await_args.args[1], "1.1.1.1")
+        v6 = "2606:4700:4700::1111"
+        none = web.Resource(URL, "application/json", b'{"Status":0}')
+        ipv6 = web.Resource(
+            URL, "application/json",
+            b'{"Answer":[{"type":28,"data":"2606:4700:4700::1111","TTL":30}]}',
+        )
+        with patch.object(web, "_get", side_effect=[none, ipv6, RESULT]) as get:
+            self.assertIs(await self.web.fetch(URL, 400, proxy_only=True), RESULT)
+            self.assertEqual(get.await_args.args[1], v6)
+            self.assertEqual(get.await_args_list[1].args[0].params["type"], "AAAA")
