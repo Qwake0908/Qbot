@@ -7,7 +7,7 @@ from astrbot.api.event import AstrMessageEvent, ResultContentType
 from astrbot.api.message_components import Image, Plain
 from astrbot.api.star import Star
 
-from ..chat.pictures import ORIGINALS, temporary_image
+from ..chat.pictures import ORIGINALS, temporary_file
 from .card import CardRenderer
 from .illustrations import compact, model_text, reference
 from .policy import is_news, needs_card, preview
@@ -59,10 +59,10 @@ def _interleave(parts, sources):
 
 
 class QQReplies:
-    def __init__(self, star: Star, theme: str | None = None):
+    def __init__(self, star: Star, theme: str | None = None, *, web=None):
         self.context = star.context
         self.themes = CardThemes(star, theme)
-        self.renderer = CardRenderer()
+        self.renderer = CardRenderer(web)
         self._sources = WeakKeyDictionary()
 
     def collect_images(self, event, response) -> None:
@@ -132,7 +132,7 @@ class QQReplies:
             if getattr(raw, "channel_id", None) or getattr(raw, "guild_id", None):
                 # The QQ channel API requires a local file, unlike groups and C2C.
                 images = [
-                    Image.fromFileSystem(await temporary_image(event, data))
+                    Image.fromFileSystem(await temporary_file(event, data))
                     for data in pages
                 ]
             else:
@@ -185,7 +185,7 @@ class QQReplies:
         try:
             pages = await self._render(text, question, target, sources)
             images = [
-                {"type": "image", "path": await temporary_image(event, data)}
+                {"type": "image", "path": await temporary_file(event, data)}
                 for data in pages
             ]
             args["messages"] = [*others[:index], *images, *others[index:]]

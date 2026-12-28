@@ -10,10 +10,12 @@ from astrbot.api.platform import MessageType
 from astrbot.api.provider import LLMResponse, Provider, ProviderRequest
 from astrbot.api.star import Context, Star, StarTools
 
+from .qbot.chat.attachments import DeliveryTool, adapt_delivery, stage_reply
 from .qbot.chat.effort import ChatEffort
 from .qbot.chat.magpie import adapt_magpie, use_originals
 from .qbot.chat.models import handle_model
 from .qbot.chat.tasks import PrivateTaskTool
+from .qbot.chat.web import PublicWeb
 from .qbot.commands import roles
 from .qbot.commands.codex import handle_codex
 from .qbot.commands.info import help_text, status_text
@@ -48,7 +50,8 @@ class QbotPlugin(Star):
             WeakKeyDictionary()
         )
         self.qq_waiting = QQWaiting()
-        self.qq_replies = QQReplies(self, self.config.get("qq_card_theme"))
+        self.web = PublicWeb(self.config.get("web_fallback_proxy", ""))
+        self.qq_replies = QQReplies(self, self.config.get("qq_card_theme"), web=self.web)
         self.scenes = QQGroupScenes(self, self.config.get("excluded_qq_groups", []))
 
     async def terminate(self) -> None:
@@ -76,7 +79,8 @@ class QbotPlugin(Star):
     @filter.on_llm_request(priority=-105)
     async def filter_command_context(self, event: AstrMessageEvent, req: ProviderRequest) -> None:
         """Keep role restrictions and filter only tools available to this request."""
-        adapt_magpie(req)
+        adapt_magpie(req, self.web)
+        adapt_delivery(req, self.web, self._format_message)
         if self.config.get("exclude_commands_from_context", True):
             wrap_history(event, req, self.command_index)
             self.command_index.filter_quotes(event, req)
@@ -397,9 +401,13 @@ class QbotPlugin(Star):
         """Keep ordinary QQ replies short and render long Markdown locally."""
         if self.qq_waiting.decorate(event):
             return
-        if event.get_platform_name() not in PLATFORMS:
-            return
         result = event.get_result()
+        if event.get_platform_name() in PLATFORMS:
+            await self._decorate_qq(event, result)
+        if self.web.proxy and result and result.is_llm_result() and result.chain:
+            await stage_reply(event, result, self.web)
+
+    async def _decorate_qq(self, event, result):
         # Keep command output copyable even when AstrBot enables automatic T2I.
         if result and not result.is_llm_result() and (
             result.use_t2i_ is False or event.get_extra("handlers_parsed_params")
@@ -414,8 +422,11 @@ class QbotPlugin(Star):
         self, event: AstrMessageEvent, tool: FunctionTool, tool_args: dict | None
     ) -> None:
         """Cover native scheduled and proactive messages before delivery."""
-        if tool.name != "send_message_to_user" or not tool_args:
+        if tool.name != "send_message_to_user" or not tool_args or isinstance(tool, DeliveryTool):
             return
         use_originals(event, tool_args)
+        await self._format_message(event, tool_args)
+
+    async def _format_message(self, event, args):
         if await self._policy_enabled(event):
-            await self.qq_replies.format_tool(event, tool_args)
+            await self.qq_replies.format_tool(event, args)

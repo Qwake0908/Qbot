@@ -636,6 +636,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
                     "exclude_commands_from_context": True,
                     "excluded_qq_groups": ["demo:123:group"],
                     "qq_card_theme": self.schema["qq_card_theme"]["default"],
+                    "web_fallback_proxy": "",
                     "skill_profiles": [],
                 },
             )

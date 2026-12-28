@@ -3,11 +3,11 @@
 import asyncio
 import base64
 import io
-import ipaddress
 import logging
 import re
 import secrets
-import socket
+
+from ..chat.web import PublicWeb
 
 MAX_IMAGES = 4
 MAX_BYTES = 5 * 1024 * 1024
@@ -88,50 +88,8 @@ def model_text(text: str, completion, sources: dict[str, str]) -> str:
     return compact(text, sources)
 
 
-def _public_socket(addr_info):
-    # Check the actual connection address, including redirects and numeric hosts.
-    family, kind, proto, _, address = addr_info
-    ip = ipaddress.ip_address(address[0])
-    if (
-        not ip.is_global or ip.is_multicast or ip.is_reserved
-        or (ip.version == 6 and (ip.ipv4_mapped or ip.sixtofour or ip.teredo))
-        or address[1] != 443
-    ):
-        raise OSError("Non-public image destination")
-    return socket.socket(family, kind, proto)
-
-
-async def download(src: str) -> bytes:
-    import aiohttp
-    from yarl import URL
-
-    url = URL(src)
-    connector = aiohttp.TCPConnector(socket_factory=_public_socket)
-    async with aiohttp.ClientSession(
-        connector=connector, trust_env=False, cookie_jar=aiohttp.DummyCookieJar(),
-        auto_decompress=False, headers={"Accept-Encoding": "identity"},
-        timeout=aiohttp.ClientTimeout(total=6, connect=3),
-    ) as client:
-        for _ in range(3):
-            if (
-                url.scheme != "https" or not url.host or url.port != 443
-                or url.raw_user is not None or url.raw_password is not None
-                or "%" in url.raw_host or len(str(url)) > 8192
-            ):
-                raise ValueError("Invalid image URL")
-            async with client.get(url, allow_redirects=False) as response:
-                if response.status in (301, 302, 303, 307, 308):
-                    url = url.join(URL(response.headers["Location"]))
-                    continue
-                if response.status != 200 or (response.content_length or 0) > MAX_BYTES:
-                    raise ValueError("Image unavailable")
-                data = bytearray()
-                async for chunk in response.content.iter_chunked(65536):
-                    if len(data) + len(chunk) > MAX_BYTES:
-                        raise ValueError("Image too large")
-                    data.extend(chunk)
-                return bytes(data)
-    raise ValueError("Too many redirects")
+async def download(src: str, web: PublicWeb | None = None) -> bytes:
+    return (await (web or PublicWeb()).fetch(src, MAX_BYTES, https_only=True)).data
 
 
 def open_picture(data: bytes):
@@ -163,13 +121,15 @@ def _normalize(data: bytes | str) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode("ascii")
 
 
-async def resolve(urls: list[str], sources: dict[str, str]) -> list[str | None]:
+async def resolve(
+    urls: list[str], sources: dict[str, str], web: PublicWeb | None = None,
+) -> list[str | None]:
     async def load(ref):
         try:
             src = sources.get(ref, ref)
             if src.startswith("https://"):
-                async with asyncio.timeout(7):
-                    src = await download(src)
+                async with asyncio.timeout(14):
+                    src = await download(src, web)
             elif not src.startswith("data:image/"):
                 raise ValueError("Unsupported image reference")
             return await asyncio.to_thread(_normalize, src)

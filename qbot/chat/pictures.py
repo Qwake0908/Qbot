@@ -13,10 +13,10 @@ logger = logging.getLogger(__name__)
 ORIGINALS = "qbot_verified_pictures"
 
 
-def _write_image(data_bytes: bytes, suffix: str) -> str:
+def _write_file(data_bytes: bytes, suffix: str) -> str:
     from astrbot.api.star import StarTools
 
-    # The native tool accepts local images under AstrBot's temporary data directory.
+    # The native tool accepts local attachments under AstrBot's temporary data directory.
     data = StarTools.get_data_dir("astrbot_plugin_qbot").parents[1]
     temp = data / "temp"
     temp.mkdir(exist_ok=True)
@@ -32,8 +32,8 @@ def _write_image(data_bytes: bytes, suffix: str) -> str:
         return f.name
 
 
-async def temporary_image(event, data: bytes, suffix: str = ".png") -> str:
-    write = asyncio.create_task(asyncio.to_thread(_write_image, data, suffix))
+async def temporary_file(event, data: bytes, suffix: str = ".png") -> str:
+    write = asyncio.create_task(asyncio.to_thread(_write_file, data, suffix))
     try:
         path = await asyncio.shield(write)
     except asyncio.CancelledError:
@@ -90,13 +90,13 @@ def _check(data, info):
     return Picture(dict(info, width=width, height=height), suffix, data)
 
 
-async def find_pictures(text: str, count: int = MAX_IMAGES) -> list[Picture]:
+async def find_pictures(text: str, count: int = MAX_IMAGES, *, web=None) -> list[Picture]:
     slots = asyncio.Semaphore(4)
 
     async def validate(info):
         try:
             async with slots:
-                data = await download(info["url"])
+                data = await download(info["url"], web)
                 return await asyncio.to_thread(_check, data, info)
         except Exception as exc:
             logger.debug("Qbot 搜图跳过不可用候选（%s）。", type(exc).__name__)
@@ -109,7 +109,7 @@ async def find_pictures(text: str, count: int = MAX_IMAGES) -> list[Picture]:
     try:
         # Take the first healthy results in search order, retaining partial hits.
         pending = set(tasks)
-        deadline = asyncio.get_running_loop().time() + 8
+        deadline = asyncio.get_running_loop().time() + (15 if web and web.proxy else 8)
         while pending:
             remaining = deadline - asyncio.get_running_loop().time()
             if remaining <= 0:

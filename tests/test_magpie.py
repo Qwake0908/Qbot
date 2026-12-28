@@ -60,7 +60,7 @@ class VerifyTest(unittest.IsolatedAsyncioTestCase):
         payloads = [png(), png(), png((16, 16)), b"<html>no</html>", png()[:80], png(color="red")]
         text = "".join(result(f"https://example.org/{i}") for i in range(len(payloads)))
 
-        async def get(url):
+        async def get(url, web):
             return payloads[int(url[-1])]
 
         with patch.object(pictures, "download", get):
@@ -73,7 +73,7 @@ class VerifyTest(unittest.IsolatedAsyncioTestCase):
     async def test_cancel_outstanding_downloads_when_enough_results_arrive(self):
         finished = asyncio.Event()
 
-        async def get(url):
+        async def get(url, web):
             if url.endswith("slow"):
                 try:
                     await asyncio.Event().wait()
@@ -234,3 +234,69 @@ class MagpieToolsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args["messages"], [{"type": "image", "path": path}])
         with patch.object(self.pics, "download", side_effect=OSError):
             self.assertIn("未核验", await tool.call(self.ctx, query="海边"))
+
+    async def test_page_fallback_preserves_permissions_and_native_outcomes(self):
+        from mcp.types import CallToolResult, TextContent
+
+        m = self.mag
+        fetch = self.tool(m.FETCH)
+        req = SimpleNamespace(func_tool=m.ToolSet(tools=[fetch]))
+        self.assertIs(self.request([fetch]).get_tool(m.FETCH), fetch)
+        web = SimpleNamespace(proxy="enabled", fetch=AsyncMock())
+        m.adapt_magpie(req, web)
+        tool = req.func_tool.get_tool(m.FETCH)
+        url = "https://example.org/page"
+
+        def result(detail, error=True):
+            msg = TextContent(type="text", text=f"couldn't fetch {url}: {detail}")
+            return CallToolResult(content=[msg], isError=error)
+
+        for answer in (
+            "error: denied", result("connection reset by peer", False),
+            result("the site answered 404 Not Found: timeout"),
+            result("the site answered 403 Forbidden"), result("the site answered 429"),
+            result("it is at a private address"), result("it is image/png, not a page of text"),
+        ):
+            fetch.call.return_value = answer
+            self.assertIs(await tool.call(self.ctx, url=url), answer)
+        fetch.call.return_value = result("it took longer than 30s")
+        fetch.check_permission.return_value = "denied"
+        self.assertEqual(await tool.call(self.ctx, url=url), "denied")
+        web.fetch.assert_not_awaited()
+        fetch.check_permission.return_value = None
+        web.fetch.return_value = SimpleNamespace(
+            url=url, content_type="text/html", data=b"<h1>title</h1><p>example</p>"
+        )
+        for detail in (
+            'Get "https://example.org/page": read tcp: read: connection reset by peer',
+            "it took longer than 30s", "the site answered 503 Service Unavailable",
+            "dial tcp: lookup example.org: no such host",
+        ):
+            fetch.call.return_value = result(detail)
+            part = await tool.call(self.ctx, url=url, offset=6, max_chars=2)
+            self.assertIn("Via: Qbot proxy\n\nex", part)
+            self.assertIn("offset=8", part)
+            web.fetch.assert_awaited_once_with(url, 5 * 1024 * 1024, proxy_only=True)
+            web.fetch.reset_mock()
+        web.fetch.side_effect = TimeoutError()
+        self.assertIs(await tool.call(self.ctx, url=url), fetch.call.return_value)
+
+    async def test_image_search_uses_requested_route_only(self):
+        from mcp.types import CallToolResult, TextContent
+
+        m = self.mag
+        search = self.tool(m.IMAGES)
+        url = "https://example.org/picture"
+        search.call.return_value = CallToolResult(
+            content=[TextContent(type="text", text=result(url))]
+        )
+        web = SimpleNamespace(proxy="enabled", fetch=AsyncMock())
+        web.fetch.return_value = SimpleNamespace(data=png())
+        req = SimpleNamespace(func_tool=m.ToolSet(tools=[search]))
+        m.adapt_magpie(req, web)
+        tool = req.func_tool.get_tool(m.IMAGES)
+        self.assertIsNot(tool, search)
+        response = json.loads(await tool.call(self.ctx, query="test"))
+        self.assertEqual(response["images"][0]["url"], url)
+        web.fetch.assert_awaited_once_with(url, 5 * 1024 * 1024, https_only=True)
+        self.assertIn(url, self.extra[self.pics.ORIGINALS])

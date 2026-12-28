@@ -320,7 +320,7 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
         event = self.event("qq_official", Plain("短"))
         await self.plugin.format_qq_reply(event)
         self.assertEqual(render.await_count, 1)
-        with patch(f"{self.entry.__package__}.qbot.qq.replies.temporary_image",
+        with patch(f"{self.entry.__package__}.qbot.qq.replies.temporary_file",
                    new_callable=AsyncMock, return_value="/tmp/demo.png"):
             for target, expected in (
                 ("test:GroupMessage:group", "松间手记"),
@@ -380,7 +380,7 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
         gallery = "\n\n".join(f"![图]({url})" for url in urls)
         event = self.event("qq_official_webhook", Plain(gallery))
         self.addCleanup(event.cleanup_temporary_local_files)
-        paths = {url: await pictures.temporary_image(event, b"test") for url in urls}
+        paths = {url: await pictures.temporary_file(event, b"test") for url in urls}
         event.set_extra(pictures.ORIGINALS, paths)
         with patch.object(self.plugin.qq_replies.renderer, "render") as render:
             await self.plugin.format_qq_reply(event)
@@ -697,3 +697,143 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
             self.assertIsInstance(part, Plain)
             self.assertLessEqual(len(part.text), 200)
             self.assertIn(f"{(page - 1) * 5:032X}", part.text)
+
+    async def _routed_tool(self, event):
+        from astrbot.api import ToolSet
+        from astrbot.api.agents import AgentContextWrapper, AstrAgentContext
+        from astrbot.api.provider import ProviderRequest
+        from astrbot.core.astr_agent_runtime.tools.message_tools import SendMessageToUserTool
+
+        self.addCleanup(event.cleanup_temporary_local_files)
+        ctx = self.plugin.context
+        ctx.get_config.return_value = {"provider_settings": {"computer_use_runtime": "none"}}
+        ctx.send_message = AsyncMock(return_value=True)
+        self.plugin.web.proxy = "socks5://127.0.0.1:1080"
+        self.plugin.web.fetch = AsyncMock()
+        native = SendMessageToUserTool()
+        shared = ToolSet(tools=[native])
+        req = ProviderRequest(func_tool=shared)
+        await self.plugin.filter_command_context(event, req)
+        tool = req.func_tool.get_tool(native.name)
+        self.assertIs(shared.get_tool(native.name), native)
+        self.assertIsInstance(tool, self.entry.DeliveryTool)
+        await self.plugin.filter_command_context(event, req)
+        self.assertIs(req.func_tool.get_tool(native.name), tool)
+        return tool, AgentContextWrapper(context=AstrAgentContext(ctx, event))
+
+    def _photo(self):
+        from PIL import Image
+
+        stream = io.BytesIO()
+        Image.new("RGB", (500, 250), "blue").save(stream, "PNG")
+        return stream.getvalue()
+
+    async def test_delivery_stages_media_once_and_skips_only_unavailable_items(self):
+        from types import SimpleNamespace
+
+        event = self.event("qq_official_webhook")
+        tool, wrapper = await self._routed_tool(event)
+        working = "https://example.org/good"
+        forgotten = "https://example.org/bad"
+        sample = self._photo()
+        both = asyncio.Event()
+
+        async def get(url, limit):
+            if url == working:
+                await asyncio.wait_for(both.wait(), 1)
+                return SimpleNamespace(data=sample)
+            both.set()
+            raise ConnectionResetError
+
+        self.plugin.web.fetch.side_effect = get
+        args = {"messages": [
+            {"type": "plain", "text": "长说明" * 100},
+            {"type": "image", "url": working},
+            {"type": "image", "url": forgotten},
+        ]}
+        with patch.object(self.plugin.qq_replies, "_render", return_value=[sample]) as render:
+            await self.plugin.format_qq_tool(event, tool, args)
+            render.assert_not_awaited()
+            value = await tool.call(wrapper, **args)
+            render.assert_awaited_once()
+        self.assertIn("Message sent", value)
+        self.assertIn("跳过", value)
+        self.assertEqual(len(args["messages"]), 3)
+        self.assertEqual(self.plugin.web.fetch.await_count, 2)
+        send = self.plugin.context.send_message
+        send.assert_awaited_once()
+        parts = send.await_args.args[1].chain
+        self.assertEqual(len(parts), 2)
+        for part in parts:
+            self.assertFalse(part.url)
+            self.assertEqual(Path(part.path).read_bytes(), sample)
+        event.cleanup_temporary_local_files()
+        self.assertFalse(any(Path(part.path).exists() for part in parts))
+
+    async def test_delivery_unauthorized_or_all_failed_never_sends_caption(self):
+        event = self.event("qq_official_webhook")
+        tool, wrapper = await self._routed_tool(event)
+        parts = [
+            {"type": "plain", "text": "长说明" * 100},
+            {"type": "image", "url": "https://example.org/image"},
+        ]
+        self.assertIn("error:", await tool.call(
+            wrapper, session="test:FriendMessage:other", messages=parts
+        ))
+        self.plugin.web.fetch.assert_not_awaited()
+        self.plugin.web.fetch.side_effect = TimeoutError()
+        with patch.object(self.plugin.qq_replies, "_render") as render:
+            value = await tool.call(wrapper, messages=parts)
+            self.assertIn("未发送", value)
+            render.assert_not_awaited()
+        self.plugin.web.fetch.assert_awaited_once()
+        self.plugin.context.send_message.assert_not_awaited()
+
+    async def test_telegram_file_record_video_and_cached_image_are_local(self):
+        from types import SimpleNamespace
+
+        event = self.event("telegram")
+        tool, wrapper = await self._routed_tool(event)
+        cached = "https://example.org/photo"
+        photos = importlib.import_module(f"{self.entry.__package__}.qbot.chat.pictures")
+        path = await photos.temporary_file(event, self._photo())
+        event.set_extra(photos.ORIGINALS, {cached: path})
+
+        async def get(url, limit):
+            return SimpleNamespace(url=url, data=b"sample", content_type="application/octet-stream")
+
+        self.plugin.web.fetch.side_effect = get
+        plain = {"type": "plain", "text": "x" * 250}
+        parts = [plain, {"type": "image", "url": cached}]
+        for kind, name in (("file", "demo.pdf"), ("record", "voice.mp3"), ("video", "movie.mp4")):
+            parts.append({"type": kind, "url": f"https://example.org/{name}?auth=hidden"})
+        self.assertIn("Message sent", await tool.call(wrapper, messages=parts))
+        self.assertEqual(self.plugin.web.fetch.await_count, 3)
+        chain = self.plugin.context.send_message.await_args.args[1].chain
+        self.assertEqual(chain[0].text, plain["text"])
+        self.assertEqual(chain[1].path, path)
+        self.assertTrue(chain[2].name.endswith("demo.pdf"))
+        self.assertNotIn("auth", chain[2].name)
+        for file in (chain[2].file_, chain[3].path, chain[4].path):
+            self.assertEqual(Path(file).read_bytes(), b"sample")
+
+    async def test_model_url_components_are_staged_on_qq_and_telegram(self):
+        from types import SimpleNamespace
+
+        from astrbot.api.message_components import File, Image
+
+        self.plugin.web.proxy = "socks5://127.0.0.1:1080"
+        self.plugin.web.fetch = AsyncMock(return_value=SimpleNamespace(
+            url="https://example.org/test.png", content_type="image/png", data=self._photo()
+        ))
+        for platform in ("qq_official", "telegram"):
+            event = self.event(
+                platform, Image.fromURL("https://example.org/p.png"),
+                File(name="test.png", url="https://example.org/test.png")
+            )
+            self.addCleanup(event.cleanup_temporary_local_files)
+            await self.plugin.format_qq_reply(event)
+            picture, file = event.get_result().chain
+            self.assertTrue(Path(picture.path).is_file())
+            self.assertEqual(file.name, "test.png")
+            self.assertTrue(Path(file.file_).is_file())

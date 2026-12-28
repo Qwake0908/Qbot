@@ -3,11 +3,11 @@
 import base64
 import importlib.util
 import io
-import socket
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from qbot.chat import web
 from qbot.qq import illustrations as art
 from qbot.qq.policy import needs_card, preview
 
@@ -55,13 +55,11 @@ class IllustrationTest(unittest.TestCase):
         self.assertFalse(needs_card("~~~markdown\n" + text + "\n~~~"))
         self.assertFalse(needs_card("[普通链接](https://example.org/photo.jpg)"))
 
-    def test_network_guard_checks_resolved_ip_and_port(self):
+    def test_network_guard_checks_resolved_ip(self):
         for host in ("::", "::1", "127.0.0.1", "10.0.0.1", "169.254.169.254",
                      "100.64.0.1", "fd00::1", "224.0.0.1", "::ffff:127.0.0.1"):
-            with self.subTest(host=host), self.assertRaises(OSError):
-                art._public_socket((socket.AF_INET, socket.SOCK_STREAM, 0, "", (host, 443)))
-        with self.assertRaises(OSError):
-            art._public_socket((socket.AF_INET, socket.SOCK_STREAM, 0, "", ("8.8.8.8", 22)))
+            with self.subTest(host=host), self.assertRaises(ValueError):
+                web._public(host)
 
     def test_compact_before_text_limit(self):
         sources = {}
@@ -72,13 +70,13 @@ class IllustrationTest(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    all(importlib.util.find_spec(m) for m in ("aiohttp", "PIL", "markdown_it")),
+    all(importlib.util.find_spec(m) for m in ("httpx", "PIL", "markdown_it")),
     "Requires AstrBot image dependencies",
 )
 class AssetTest(unittest.IsolatedAsyncioTestCase):
     async def test_local_invalid_and_unavailable(self):
         for url in ("file:///tmp/private", "http://example.org/a", "https://user@site.test",
-                    "https://example.org:8000/path"):
+                    "https://example.org:8000/path", "https://8.8.8.8:22/"):
             with self.assertRaises(ValueError):
                 await art.download(url)
         urls = ["file:///tmp/a", "qbot-image:other", "data:image/png;base64,YQ=="]
@@ -104,11 +102,12 @@ class AssetTest(unittest.IsolatedAsyncioTestCase):
             art._normalize(data)
 
     async def test_redirect_is_validated_before_second_request(self):
-        from unittest.mock import MagicMock
+        import httpx
 
-        response = SimpleNamespace(status=302, headers={"Location": "http://localhost/"})
-        with patch("aiohttp.ClientSession.get", new_callable=MagicMock) as get:
-            get.return_value.__aenter__.return_value = response
+        with (
+            patch.object(web, "_address", return_value="8.8.8.8"),
+            patch.object(web, "_get", return_value=httpx.URL("http://localhost/")) as get,
+        ):
             with self.assertRaises(ValueError):
                 await art.download("https://example.org/image")
-            get.assert_called_once()
+            get.assert_awaited_once()

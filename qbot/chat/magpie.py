@@ -1,13 +1,16 @@
 """Adapt AstrBot's authorized Magpie tools for the current request only."""
 
+import asyncio
 import json
+import re
 from copy import deepcopy
 
 from astrbot.api import FunctionTool, ToolSet, logger
 
 from ..qq.illustrations import MAX_IMAGES
 from ..roles.persona import ZHIHU
-from .pictures import ORIGINALS, find_pictures, temporary_image
+from .pages import page_text
+from .pictures import ORIGINALS, find_pictures, temporary_file
 
 SEARCH = "mcp__magpie_web__web_search"
 FETCH = "mcp__magpie_web__web_fetch"
@@ -101,14 +104,62 @@ class WebSearch(_MagpieTool):
         return await self.native.call(context, **kwargs)
 
 
+_TRANSPORT_ERROR = re.compile(
+    r"(?:it took longer than \d+s|connection reset by peer|connection refused|broken pipe|"
+    r"network is unreachable|no route to host|timed out|timeout|deadline exceeded|"
+    r"no such host|resolves to no address|temporary failure in name resolution|"
+    r"server misbehaving|(?:unexpected )?EOF)$", re.I,
+)
+
+
+def _network_failure(text):
+    if not text.startswith("couldn't fetch "):
+        return False
+    detail = text.partition(": ")[2]
+    if detail.startswith("the site answered "):
+        return bool(re.match(r"the site answered 50[234]\b", detail))
+    return bool(_TRANSPORT_ERROR.search(detail))
+
+
+class WebFetch(_MagpieTool):
+    def __init__(self, native, web):
+        super().__init__(native, native.description)
+        self.web = web
+
+    async def call(self, context, **kwargs):
+        result = await self.native.call(context, **kwargs)
+        if not getattr(result, "isError", False) or len(result.content) != 1:
+            return result
+        # Only a failed page read qualifies. Never reinterpret a successful page,
+        # tool denial, invalid input or a site access restriction as a retry.
+        text = getattr(result.content[0], "text", "")
+        url = kwargs.get("url")
+        offset, limit = kwargs.get("offset", 0), kwargs.get("max_chars", 0)
+        if (
+            not _network_failure(text) or not isinstance(url, str)
+            or type(offset) is not int or offset < 0 or type(limit) is not int
+        ):
+            return result
+        check = getattr(self.native, "check_permission", None)
+        if check and (denied := await check(context)) is not None:
+            return denied
+        try:
+            page = await self.web.fetch(url, 5 * 1024 * 1024, proxy_only=True)
+            return await asyncio.to_thread(page_text, page, offset, limit)
+        except Exception as exc:
+            logger.warning("Qbot 网页备用出口读取失败（%s）。", type(exc).__name__)
+            return result
+
+
 class ImageSearch(_MagpieTool):
-    def __init__(self, native):
+    def __init__(self, native, web=None):
         super().__init__(
             native,
             "找现成图片优先用此工具。默认全网搜图，需要图库素材用 asset。"
             "根据标题、来源和尺寸选图，保留必要署名。用 send_message_to_user 的 image.url "
             "发图片直链，多张图可放在一次 messages 中。来源页不可作为图片发送。",
         )
+        self.web = web
         self.parameters = {
             "type": "object",
             "properties": {
@@ -137,7 +188,7 @@ class ImageSearch(_MagpieTool):
         text = "\n".join(block.text for block in result.content if block.type == "text")
         if not text:
             return result
-        pictures = await find_pictures(text, count)
+        pictures = await find_pictures(text, count, web=self.web)
         if not pictures:
             return "未核验到可发送的图片。可换关键词，或告知用户未获取到可用图片。"
 
@@ -153,7 +204,7 @@ class ImageSearch(_MagpieTool):
             url = picture.info["url"]
             if url not in originals:
                 try:
-                    originals[url] = await temporary_image(event, picture.data, picture.suffix)
+                    originals[url] = await temporary_file(event, picture.data, picture.suffix)
                 except OSError as exc:
                     logger.warning("Qbot 原图缓存失败，保留直链（%s）。", type(exc).__name__)
             matches.append(picture.info)
@@ -176,7 +227,7 @@ def use_originals(event, args: dict) -> None:
     args["messages"] = messages
 
 
-def adapt_magpie(req) -> None:
+def adapt_magpie(req, web=None) -> None:
     tools = req.func_tool
     if not tools or not any(t.name.startswith(_SERVERS) for t in tools):
         return
@@ -188,8 +239,10 @@ def adapt_magpie(req) -> None:
             continue
         if name == SEARCH and not isinstance(tool, WebSearch):
             tool = WebSearch(tool)
+        elif name == FETCH and web and web.proxy and not isinstance(tool, WebFetch):
+            tool = WebFetch(tool, web)
         elif name == IMAGES and not isinstance(tool, ImageSearch):
-            tool = ImageSearch(tool)
+            tool = ImageSearch(tool, web)
         elif name in (GENERATE, RESULT) and not isinstance(tool, ImageGeneration):
             tool = ImageGeneration(tool)
         elif name == CODE and not isinstance(tool, Statistics):

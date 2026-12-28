@@ -4,11 +4,14 @@ main.py
 metadata.yaml
 qbot/__init__.py
 qbot/chat/__init__.py
+qbot/chat/attachments.py
 qbot/chat/effort.py
 qbot/chat/magpie.py
 qbot/chat/models.py
+qbot/chat/pages.py
 qbot/chat/pictures.py
 qbot/chat/tasks.py
+qbot/chat/web.py
 qbot/commands/__init__.py
 qbot/commands/codex.py
 qbot/commands/info.py

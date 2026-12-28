@@ -64,7 +64,8 @@ def _document(markdown: str, news: bool, theme: str, pictures: list[str] | None)
 
 
 class CardRenderer:
-    def __init__(self):
+    def __init__(self, web=None):
+        self.web = web
         self._driver = None
         self._browser = None
         self._lock = asyncio.Lock()
@@ -102,7 +103,7 @@ class CardRenderer:
         async with asyncio.timeout(25), self._slots:
             pictures = [] if sources is not None else None
             html, katex, layout = await asyncio.to_thread(_document, text, news, theme, pictures)
-            images = await resolve(pictures, sources) if pictures else []
+            images = await resolve(pictures, sources, self.web) if pictures else []
             browser = await self._connect()
             page = await browser.new_page(
                 viewport={"width": WIDTH, "height": 1600},
