@@ -123,6 +123,31 @@ class QbotPlugin(Star):
             text = "开发请求未确认，请先用 /codex 状态 查询。"
         return _plain_reply(event, text)
 
+    @filter.command("reset", alias={"clear"})
+    async def reset_context(self, event: AstrMessageEvent) -> MessageEventResult | None:
+        """清空当前对话上下文。共享群聊仅限高级用户和管理员。"""
+        event.should_call_llm(True)
+        try:
+            if not self.permissions.can_clear_context(event):
+                return _plain_reply(event, "无法清空上下文。共享群聊仅限高级用户和管理员。")
+            if len(event.get_message_str().split()) != 1:
+                return _plain_reply(event, "请单独发送 /clear 或 /reset，不带参数。")
+            builtin = self.context.get_registered_star("builtin_commands")
+            if not (builtin and builtin.reserved and builtin.activated and builtin.star_cls):
+                return _plain_reply(event, "AstrBot 内置指令不可用，未清空上下文。")
+            # During installation both plugins may still match /reset. Let AstrBot
+            # handle it once until the duplicate command is disabled in the panel.
+            matched = event.get_extra("handlers_parsed_params", {})
+            if any(name in matched for name in builtin.star_handler_full_names):
+                return None
+            await builtin.star_cls.reset(event)
+            result = event.get_result()
+            if result is not None:
+                return result.use_t2i(False).use_markdown(False)
+        except Exception as exc:
+            self.logger.error("Qbot 清空上下文失败（%s）。", type(exc).__name__)
+        return _plain_reply(event, "无法确认上下文是否已清空，请稍后再试。")
+
     @filter.command("model")
     async def model_command(self, event: AstrMessageEvent) -> MessageEventResult:
         """高级用户和管理员可查看或切换当前会话的聊天模型。"""

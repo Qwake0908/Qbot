@@ -25,6 +25,12 @@
 3. AstrBot 组装请求。Qbot 限制私聊定时任务，注入角色提示词、可用工具和存档摘要，再为最终模型选择思考等级。
 4. QQ 回复按角色设置保留文字或转成长图。主动消息在原生发送工具调用前应用同一规则。实际投递由 AstrBot 和 QQ 平台完成。
 
+### 清空上下文
+
+Qbot 注册 `/reset` 和别名 `/clear`，由 `Permissions.can_clear_context` 校验身份和当前会话，通过 `Context.get_registered_star("builtin_commands")` 调用内置插件的 `reset`。升级 AstrBot 后，运行 `test_permissions.py` 复测当前会话的停止、清空和回执，并检查群聊上下文清理标记。
+
+部署后在 AstrBot 的指令管理中只停用 `builtin_commands` 的 `reset` 指令，保留内置插件本身和 Qbot 的 `reset`。两者都启用时，原生权限检查可能先拦截高级用户的 `/reset`。停用 Qbot 或回滚到不含此指令的版本时，重新启用原生 `reset`。
+
 ### 群历史兼容性
 
 AstrBot 将匹配结果放入 `handlers_parsed_params`，群消息入库后写入 `_current_platform_message_history_id`。Qbot 通过插件 KV 按平台实例和会话保存指令记录 ID，数量受群历史上限约束，查询时清理超出保留窗口的旧 ID。历史查询通过当前请求的工具副本读取过滤后的消息，沿用 AstrBot 的鉴权、搜索和分页。

@@ -28,7 +28,8 @@ Qbot 是一个 AstrBot 插件，让 QQ 群聊和私聊各自使用合适的助�
    ```
 
 2. 在 AstrBot 的插件管理页面上传脚本输出的 `dist/<标签>/astrbot_plugin_qbot.zip`，确认已启用且版本一致。
-3. 发送 `/状态` 验证安装。若只使用 Qbot 的角色提示词，将 AstrBot 人格设为「无」，并检查当前会话是否另选了人格。
+3. 在 AstrBot 指令管理中[停用内置插件的重复 `reset` 指令](docs/development.md#清空上下文)，保留 Qbot 的 `/reset` 和 `/clear`。
+4. 发送 `/状态` 验证安装。若只使用 Qbot 的角色提示词，将 AstrBot 人格设为「无」，并检查当前会话是否另选了人格。
 
 ## 按需查阅
 

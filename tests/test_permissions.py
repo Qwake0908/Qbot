@@ -51,6 +51,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
             {
                 "帮助", "状态", "权限", "高级用户列表", "添加高级用户", "移除高级用户",
                 "切换角色", "角色列表", "当前角色", "codex", "effort", "model", "长图样式", "生图模型",
+                "reset",
             },
         )
 
@@ -168,6 +169,9 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(name, reply)
             for name in restricted - allowed:
                 self.assertNotIn(name, reply)
+            self.assertEqual(
+                "/clear" in reply, not event.get_group_id() or "/model" in allowed
+            )
             self.assertEqual("/长图样式 [名称或默认]" in reply, "/model" in allowed)
             self.assertEqual("/生图模型 [序号或名称]" in reply, "/model" in allowed)
             if "/codex" in allowed:
@@ -199,6 +203,116 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
                 self.assertLessEqual(len(reply), 200)
                 for name in restricted:
                     self.assertNotIn(name, reply)
+
+    def native_reset(self):
+        from astrbot.builtin_stars.builtin_commands.main import Main
+        from astrbot.core.star.star import StarMetadata
+
+        context = self.plugin.context
+        context.get_config.return_value = {"agent": {"runtime": "astrbot"}}
+        context.get_locale.return_value = "zh-CN"
+        context.conversation_manager = Mock(
+            get_curr_conversation_id=AsyncMock(return_value="current"),
+            update_conversation=AsyncMock(),
+        )
+        context.get_registered_star.return_value = StarMetadata(
+            name="builtin_commands", reserved=True, star_cls=Main(context),
+            star_handler_full_names=["builtin_reset"],
+        )
+        return context.conversation_manager
+
+    async def test_reset_alias_uses_native_qq_session_once(self):
+        from astrbot.core.utils.active_event_registry import active_event_registry
+
+        conversations = self.native_reset()
+        stop = self.enterContext(patch.object(active_event_registry, "stop_all"))
+        for webhook in (False, True):
+            for name in ("clear", "reset"):
+                event = await self.qq_group(name, [], webhook=webhook)
+                event.set_extra("handlers_parsed_params", {
+                    self.commands["reset"].handler_full_name: {}
+                })
+                reply = await self.invoke(event, command="reset")
+                self.assertIn("上下文已清空", reply)
+                self.assertFalse(event.get_result().use_t2i_)
+                self.assertTrue(event.get_extra("_clean_group_context_session"))
+                umo = event.unified_msg_origin
+                stop.assert_called_once_with(umo, exclude=event)
+                conversations.get_curr_conversation_id.assert_awaited_once_with(umo)
+                conversations.update_conversation.assert_awaited_once_with(
+                    umo, "current", history=[]
+                )
+                conversations.reset_mock()
+                stop.reset_mock()
+        # With both entries enabled on first install the built-in command runs itself.
+        duplicate = self.event("reset", group=GROUP)
+        duplicate.set_extra("handlers_parsed_params", {"builtin_reset": {}})
+        self.assertIsNone(await self.plugin.reset_context(duplicate))
+        stop.assert_not_called()
+        conversations.update_conversation.assert_not_awaited()
+
+    async def test_reset_permissions_scope_and_revocation(self):
+        conversations = self.native_reset()
+        group = self.event("clear", sender=USER, group=GROUP)
+        self.assertIn("仅限高级用户", await self.invoke(group, command="reset"))
+        self.assertIn("已添加", await self.invoke(self.event("添加高级用户 " + USER)))
+        isolated = self.event("clear", sender=OTHER, group=GROUP)
+        isolated.set_extra("_session_isolated", True)
+        isolated.session_id = f"{OTHER}_{GROUP}"
+        for event in (
+            group,
+            self.event("reset", sender=USER, group="another"),
+            self.event("reset", sender=OTHER),
+            self.event("clear", sender=OTHER, platform="another"),
+            isolated,
+        ):
+            self.assertIn("已清空", await self.invoke(event, command="reset"))
+            conversations.update_conversation.assert_awaited_once_with(
+                event.unified_msg_origin, "current", history=[]
+            )
+            conversations.reset_mock()
+        other = self.event("reset", sender=USER, group=GROUP, platform="another")
+        self.assertIn("仅限高级用户", await self.invoke(other))
+        await self.invoke(self.event("移除高级用户 " + USER))
+        for name in ("reset", "clear"):
+            revoked = self.event(name, sender=USER, group=GROUP)
+            self.assertIn("仅限高级用户", await self.invoke(revoked, command="reset"))
+        conversations.update_conversation.assert_not_awaited()
+
+    async def test_reset_rejects_ambiguous_or_untrusted_requests(self):
+        event = self.event("clear 另一个群", group=GROUP)
+        self.assertIn("不带参数", await self.invoke(event, command="reset"))
+        for attr in ("get_group_id", "get_platform_id", "get_sender_id", "get_session_id"):
+            event = self.event("reset", group=GROUP)
+            with patch.object(event, attr, return_value=""):
+                self.assertIn("无法清空", await self.invoke(event))
+        background = self.event("reset")
+        background.source = "cron"
+        untrusted = self.event("clear")
+        untrusted.set_extra("_api_key_allow_admin_role", False)
+        different = self.event("reset", group=GROUP)
+        different.session_id = "another"
+        private = self.event("clear")
+        private.session_id = OTHER
+        foreign = self.event("reset", group=GROUP)
+        foreign.session.platform_id = "another"
+        missing = self.event("clear")
+        missing.message_obj.type = None
+        for event in (background, untrusted, different, private, foreign, missing):
+            self.assertIn("无法清空", await self.invoke(event, command="reset"))
+        self.plugin.context.get_registered_star.assert_not_called()
+
+    async def test_reset_unavailable_or_failed_never_reports_success(self):
+        context = self.plugin.context
+        context.get_registered_star.return_value = None
+        self.assertIn("未清空", await self.invoke(self.event("reset")))
+        conversations = self.native_reset()
+        conversations.update_conversation.side_effect = RuntimeError("private detail")
+        event = self.event("clear")
+        text = await self.invoke(event, command="reset")
+        self.assertIn("无法确认", text)
+        self.assertNotIn("private detail", text)
+        self.assertFalse(event.get_extra("_clean_group_context_session"))
 
     async def test_qq_theme_scope_reset_and_revocation(self):
         saved = {}
@@ -793,7 +907,10 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         Role, Action = self.policy.Role, self.policy.Action
         self.assertEqual(
             {a for a in Action if Role.ADVANCED.allows(a)},
-            {Action.CREATE_PRIVATE_TASK, Action.SWITCH_ROLE_CARD, Action.ADJUST_CHAT},
+            {
+                Action.CREATE_PRIVATE_TASK, Action.SWITCH_ROLE_CARD,
+                Action.ADJUST_CHAT, Action.CLEAR_GROUP_CONTEXT,
+            },
         )
         for action in Action:
             self.assertTrue(Role.ADMIN.allows(action))

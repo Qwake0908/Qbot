@@ -32,16 +32,18 @@ def help_text(event: AstrMessageEvent, permissions: Permissions) -> str:
     lines = [
         f"Qbot · {rank.value} · {'群聊' if group else '私聊'}",
         "/帮助 指令  /状态 配置",
-        "/权限 等级  /sid 会话",
+        "/权限  /sid 会话",
         "/角色列表 [页码]  /当前角色",
     ]
+    if permissions.can_clear_context(event):
+        lines.append("/clear 清空上下文")
     if event.get_platform_name() in PLATFORMS:
         lines.append("/长图样式 [名称或默认]" if editable else "/长图样式")
     lines.append("/生图模型 [序号或名称]" if editable else "/生图模型")
     if permissions.can_switch_role(event):
         lines.append("/切换角色 标识或默认")
     if editable:
-        lines.extend(["/model 聊天模型", "/effort 思考等级"])
+        lines.extend(["/model 模型", "/effort 思考等级"])
     if rank.allows(Action.CONFIGURE_BOT):
         lines.append("/provider 提供商")
     if rank.allows(Action.MANAGE_ADVANCED_USERS):
@@ -51,7 +53,7 @@ def help_text(event: AstrMessageEvent, permissions: Permissions) -> str:
             f"/添加高级用户 {target}  /移除高级用户 {target}",
         ])
     if permissions.can_develop(event):
-        lines.append("/codex 帮助 开发指令")
+        lines.append("/codex 帮助")
     return "\n".join(lines)
 
 

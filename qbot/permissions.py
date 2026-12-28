@@ -15,6 +15,7 @@ class Action(Enum):
     SWITCH_ROLE_CARD = auto()
     MANAGE_ADVANCED_USERS = auto()
     ADJUST_CHAT = auto()
+    CLEAR_GROUP_CONTEXT = auto()
     CONFIGURE_BOT = auto()
     DEVELOP_QBOT = auto()
 
@@ -31,6 +32,7 @@ class Role(Enum):
             Action.CREATE_PRIVATE_TASK,
             Action.SWITCH_ROLE_CARD,
             Action.ADJUST_CHAT,
+            Action.CLEAR_GROUP_CONTEXT,
         )
 
 
@@ -138,6 +140,29 @@ class Permissions:
             return False
         role = self.role(event)
         return role is not None and role.allows(Action.ADJUST_CHAT)
+
+    def can_clear_context(self, event: AstrMessageEvent) -> bool:
+        """Keep personal resets available, including AstrBot's isolated group sessions."""
+        if (
+            not isinstance(event, AstrMessageEvent)
+            or getattr(event, "source", None) is not None
+            or event.event_kind != "message"
+            or event.get_extra("_api_key_allow_admin_role") is False
+            or getattr(event.message_obj, "type", None) is not event.session.message_type
+            or event.get_platform_id() != event.session.platform_id
+        ):
+            return False
+        role = self.role(event)
+        if role is None:
+            return False
+        group = event.get_group_id()
+        if event.get_message_type() == MessageType.FRIEND_MESSAGE:
+            return not group and event.get_session_id() == event.get_sender_id()
+        if not isinstance(group, str) or not group or group.strip() != group:
+            return False
+        if event.get_extra("_session_isolated") is True:
+            return event.get_session_id() != group
+        return event.get_session_id() == group and role.allows(Action.CLEAR_GROUP_CONTEXT)
 
     def can_switch_role(self, event: AstrMessageEvent) -> bool:
         """Only a human administrator can change a shared group role."""
