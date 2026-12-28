@@ -101,7 +101,7 @@ def _public_socket(addr_info):
     return socket.socket(family, kind, proto)
 
 
-async def _download(src: str) -> bytes:
+async def download(src: str) -> bytes:
     import aiohttp
     from yarl import URL
 
@@ -134,6 +134,18 @@ async def _download(src: str) -> bytes:
     raise ValueError("Too many redirects")
 
 
+def open_picture(data: bytes):
+    from PIL import Image
+
+    if len(data) > MAX_BYTES:
+        raise ValueError("Image too large")
+    im = Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP", "GIF"))
+    if im.width * im.height > MAX_PIXELS or max(im.size) > 16384:
+        im.close()
+        raise ValueError("Image dimensions too large")
+    return im
+
+
 def _normalize(data: bytes | str) -> str:
     from PIL import Image, ImageOps
 
@@ -141,11 +153,7 @@ def _normalize(data: bytes | str) -> str:
         if len(data) > 4 * ((MAX_BYTES + 2) // 3) + 64 or not _DATA.fullmatch(data):
             raise ValueError("Invalid inline image")
         data = base64.b64decode(data.split(",", 1)[1], validate=True)
-    if len(data) > MAX_BYTES:
-        raise ValueError("Image too large")
-    with Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP", "GIF")) as im:
-        if im.width * im.height > MAX_PIXELS or max(im.size) > 16384:
-            raise ValueError("Image dimensions too large")
+    with open_picture(data) as im:
         im.thumbnail((1200, 1600))
         frame = ImageOps.exif_transpose(im).convert("RGBA")
         canvas = Image.new("RGB", frame.size, "white")
@@ -161,7 +169,7 @@ async def resolve(urls: list[str], sources: dict[str, str]) -> list[str | None]:
             src = sources.get(ref, ref)
             if src.startswith("https://"):
                 async with asyncio.timeout(7):
-                    src = await _download(src)
+                    src = await download(src)
             elif not src.startswith("data:image/"):
                 raise ValueError("Unsupported image reference")
             return await asyncio.to_thread(_normalize, src)

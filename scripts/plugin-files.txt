@@ -5,7 +5,9 @@ metadata.yaml
 qbot/__init__.py
 qbot/chat/__init__.py
 qbot/chat/effort.py
+qbot/chat/magpie.py
 qbot/chat/models.py
+qbot/chat/pictures.py
 qbot/chat/tasks.py
 qbot/commands/__init__.py
 qbot/commands/codex.py

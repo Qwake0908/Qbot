@@ -11,6 +11,7 @@ from astrbot.api.provider import LLMResponse, Provider, ProviderRequest
 from astrbot.api.star import Context, Star, StarTools
 
 from .qbot.chat.effort import ChatEffort
+from .qbot.chat.magpie import adapt_magpie, use_originals
 from .qbot.chat.models import handle_model
 from .qbot.chat.tasks import PrivateTaskTool
 from .qbot.commands import roles
@@ -75,6 +76,7 @@ class QbotPlugin(Star):
     @filter.on_llm_request(priority=-105)
     async def filter_command_context(self, event: AstrMessageEvent, req: ProviderRequest) -> None:
         """Keep role restrictions and filter only tools available to this request."""
+        adapt_magpie(req)
         if self.config.get("exclude_commands_from_context", True):
             wrap_history(event, req, self.command_index)
             self.command_index.filter_quotes(event, req)
@@ -412,9 +414,8 @@ class QbotPlugin(Star):
         self, event: AstrMessageEvent, tool: FunctionTool, tool_args: dict | None
     ) -> None:
         """Cover native scheduled and proactive messages before delivery."""
-        if (
-            tool.name == "send_message_to_user"
-            and tool_args
-            and await self._policy_enabled(event)
-        ):
+        if tool.name != "send_message_to_user" or not tool_args:
+            return
+        use_originals(event, tool_args)
+        if await self._policy_enabled(event):
             await self.qq_replies.format_tool(event, tool_args)

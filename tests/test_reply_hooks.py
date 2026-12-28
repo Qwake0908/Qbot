@@ -320,7 +320,7 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
         event = self.event("qq_official", Plain("短"))
         await self.plugin.format_qq_reply(event)
         self.assertEqual(render.await_count, 1)
-        with patch(f"{self.entry.__package__}.qbot.qq.replies._temporary_image",
+        with patch(f"{self.entry.__package__}.qbot.qq.replies.temporary_image",
                    new_callable=AsyncMock, return_value="/tmp/demo.png"):
             for target, expected in (
                 ("test:GroupMessage:group", "松间手记"),
@@ -371,6 +371,31 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
                     self.assertLess(max(green, blue), 20)
                 self.assertNotIn(event, self.plugin.qq_replies._sources)
 
+    async def test_cached_gallery_sends_original_files_without_rendering(self):
+        from astrbot.api.message_components import Image, Plain
+
+        prefix = self.entry.__package__
+        pictures = importlib.import_module(f"{prefix}.qbot.chat.pictures")
+        urls = ["https://example.org/one.jpg", "https://example.org/two.png"]
+        gallery = "\n\n".join(f"![图]({url})" for url in urls)
+        event = self.event("qq_official_webhook", Plain(gallery))
+        self.addCleanup(event.cleanup_temporary_local_files)
+        paths = {url: await pictures.temporary_image(event, b"test") for url in urls}
+        event.set_extra(pictures.ORIGINALS, paths)
+        with patch.object(self.plugin.qq_replies.renderer, "render") as render:
+            await self.plugin.format_qq_reply(event)
+        render.assert_not_awaited()
+        chain = event.get_result().chain
+        self.assertEqual(len(chain), 2)
+        for part, path in zip(chain, paths.values(), strict=True):
+            self.assertIsInstance(part, Image)
+            self.assertIn(path, part.file)
+        article = self.event("qq_official_webhook", Plain("# 文章\n\n" + gallery))
+        article.set_extra(pictures.ORIGINALS, paths)
+        with patch.object(self.plugin.qq_replies.renderer, "render", return_value=[b"png"]) as render:
+            await self.plugin.format_qq_reply(article)
+        render.assert_awaited_once()
+
     async def test_tool_mixed_image_and_standalone_attachment(self):
         from astrbot.core.astr_agent_runtime.tools.message_tools import SendMessageToUserTool
 
@@ -381,8 +406,20 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
         single = {"messages": [image]}
         await self.plugin.format_qq_tool(event, tool, single)
         self.assertEqual(single["messages"], [image])
+        messages = [
+            {"type": "plain", "text": "前文"}, image,
+            {"type": "plain", "text": "后文"}, {"type": "image", "url": "https://example.org/b.jpg"},
+        ]
+        args = {"messages": messages.copy()}
+        with patch.object(self.plugin.qq_replies.renderer, "render") as render:
+            await self.plugin.format_qq_tool(event, tool, args)
+        render.assert_not_awaited()
+        self.assertEqual(args["messages"], messages)
+
+        # Only an explicit Markdown illustration belongs inside the article.
+        image = {"type": "image", "url": "data:image/png;base64,YQ=="}
         args = {"messages": [
-            {"type": "plain", "text": "前文"}, image, {"type": "plain", "text": "后文"},
+            {"type": "plain", "text": f"前文![]({image['url']})后文"},
         ]}
         with patch.object(self.plugin.qq_replies.renderer, "render", return_value=[b"png"]) as render:
             await self.plugin.format_qq_tool(event, tool, args)
@@ -390,6 +427,13 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("![]", render.await_args.args[0])
         self.assertEqual(len(args["messages"]), 1)
         self.assertTrue(Path(args["messages"][0]["path"]).is_file())
+
+        args = {"messages": [{"type": "plain", "text": "长" * 201}, *messages[1:]]}
+        with patch.object(self.plugin.qq_replies.renderer, "render", return_value=[b"png"]) as render:
+            await self.plugin.format_qq_tool(event, tool, args)
+        self.assertEqual(args["messages"][1:], [messages[1], messages[3]])
+        self.assertNotIn("![]", render.await_args.args[0])
+        self.assertEqual(render.await_args.kwargs["sources"], {})
 
     async def test_render_failure_returns_short_message(self):
         from astrbot.api.message_components import Plain
@@ -520,6 +564,16 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
             post.assert_awaited_once()
             self.assertEqual(post.await_args.kwargs["msg_type"], 7)
             self.assertFalse(post.await_args.kwargs.get("content"))
+
+            upload.reset_mock()
+            post.reset_mock()
+            args = {"messages": [part, part.copy(), part.copy()]}
+            await self.plugin.format_qq_tool(event, tool, args)
+            self.assertIn("Message sent", await tool.call(wrapper, **args))
+            _, gallery = context.send_message.await_args.args
+            await adapter.send_by_session(session, gallery)
+            self.assertEqual(upload.await_count, 3)
+            self.assertEqual(post.await_count, 3)
         event.cleanup_temporary_local_files()
         self.assertFalse(path.exists())
 

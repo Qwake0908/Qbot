@@ -10,6 +10,7 @@
 | 指令、菜单和状态页 | [qbot/commands/](../qbot/commands/) 下的 `info.py`、`roles.py`、`users.py` 和 `codex.py` |
 | 谁能操作 | [qbot/permissions.py](../qbot/permissions.py) 统一判断用户等级、平台和会话权限 |
 | 选择模型、设置思考等级、限制私聊任务创建 | [qbot/chat/](../qbot/chat/) 下的 `models.py`、`effort.py` 和 `tasks.py` |
+| 搜索、统计与图片发送 | [magpie.py](../qbot/chat/magpie.py) 按本轮工具清单适配 MCP，[pictures.py](../qbot/chat/pictures.py) 核验图片并管理临时文件。部署见 [Magpie 工具](magpie.md) |
 | 角色的加载与可见性 | [qbot/roles/](../qbot/roles/) 下的 `persona.py` 解析角色卡，`access.py` 校验规则，`sessions.py` 保存选择 |
 | 角色的素材、存档和技能 | [tools.py](../qbot/roles/tools.py) 读取素材，[state.py](../qbot/roles/state.py) 与 [store.py](../qbot/roles/store.py) 管理存档，[skills.py](../qbot/roles/skills.py) 选择清单 |
 | QQ 回复与群消息投递 | [qbot/qq/](../qbot/qq/) 下的 `policy.py` 判断是否转图，`mathtext.py` 识别公式，`markup.py` 转换 Markdown，`card.py` 调用 Chromium，`card.css` 和 `layout.js` 负责样式与分页，`replies.py` 处理消息，`waiting.py` 处理等待和超时提示，`scenes.py` 恢复群场景 |
@@ -27,7 +28,7 @@
 
 AstrBot 将匹配结果放入 `handlers_parsed_params`，群消息入库后写入 `_current_platform_message_history_id`。Qbot 通过插件 KV 按平台实例和会话保存指令记录 ID，数量受群历史上限约束，查询时清理超出保留窗口的旧 ID。历史查询通过当前请求的工具副本读取过滤后的消息，沿用 AstrBot 的鉴权、搜索和分页。
 
-升级 AstrBot 后验证原生群消息监听器先于标记钩子执行，检查上述事件字段、可用指令列表、引用文本格式及 `get_group_message_history` 的读取接口。用 `test_command_context.py` 核对工具返回结果和原始记录。
+升级 AstrBot 后验证原生群消息监听器先于标记钩子执行，检查上述事件字段、可用指令列表、引用文本格式及 `get_group_message_history` 的读取接口。用 `test_command_context.py` 核对 CSV 表头、分页尾注、按 ID 展开、空结果和原始记录。
 
 ## 验证
 

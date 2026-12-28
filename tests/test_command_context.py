@@ -122,6 +122,65 @@ class CommandContextTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("保留乙", filtered)
         self.read.assert_awaited_with(platform_id="demo", user_id=self.group.unified_msg_origin, page_size=700)
 
+    async def test_history_preview_expand_and_filter(self):
+        body = "长" * 430 + '重点,"原文"\n下一行' + "文" * 240
+        self.add(1, "来问问题" * 70)
+        self.add(2, body, role="bot")
+        self.add(3, "/帮助")
+        self.add(4, "当前")
+        self.group.set_extra("_current_platform_message_history_id", 4)
+        page = await self.invoke()
+        self.assertIn("来问问题" * 70, page)
+        self.assertIn("message_id=2", page)
+        self.assertNotIn("长" * 161, page)
+        self.assertNotIn("重点", page)
+        self.assertIn("重点", await self.invoke(keyword="重点"))
+        self.assertNotIn("来问问题", await self.invoke(role="bot"))
+        self.assertNotIn("长长", await self.invoke(role="user"))
+        full = await self.invoke(message_id=2)
+        self.assertIn("长" * 430, full)
+        self.assertIn("下一行" + "文" * 240, full)
+        self.assertNotIn("来问问题", full)
+        self.assertEqual(self.rows[1].content["message"][0]["text"], body)
+        for row_id in (3, 4, 5, -1, True, 2.0):
+            result = await self.invoke(message_id=row_id)
+            self.assertNotIn("长长", result)
+            self.assertNotIn("/帮助", result)
+            self.assertNotIn("当前", result)
+        self.settings["group_message_history_enable"] = False
+        self.assertIn("disabled", await self.invoke(message_id=2))
+
+    async def test_empty_history_search_preserves_native_footer(self):
+        self.add(1, "普通发言")
+        result = await self.invoke(keyword="无关联的查询")
+        self.assertTrue(result.startswith("id,time,role,sender,text\nhas_more=false"))
+        self.assertIn("notice=", result)
+        self.assertNotIn("普通发言", result)
+
+    async def test_history_deduplication_is_local_to_one_request(self):
+        from astrbot.api.agents import AgentContextWrapper, AstrAgentContext
+
+        self.add(1, "较早")
+        self.add(2, "测试同文")
+        self.add(3, "测试同文")
+        req = await self.request(self.group)
+        ctx = AgentContextWrapper(context=AstrAgentContext(self.services, self.group))
+        tool = req.func_tool.get_tool(self.native.name)
+        self.assertIn("message_id", tool.parameters["properties"])
+        self.assertNotIn("message_id", self.native.parameters["properties"])
+        first, second = await asyncio.gather(
+            tool.call(ctx, limit=2), tool.call(ctx, limit=2)
+        )
+        self.assertEqual((first + second).count("测试同文"), 2)
+        self.assertIn("next_before_id=2", first)
+        self.assertIn("next_before_id=2", second)
+        self.assertIn("较早", await tool.call(ctx, before_id=2))
+        self.assertIn("测试同文", await tool.call(ctx, message_id=2))
+        self.assertIn("测试同文", await self.invoke())
+        other = AgentContextWrapper(context=AstrAgentContext(self.services, self.event("other")))
+        self.assertNotIn("测试同文", await tool.call(other, message_id=2))
+        self.assertNotIn("测试同文", await tool.call(ctx, message_id=1))
+
     async def test_markers_persist_per_group_and_platform(self):
         self.add(1, "旧别名")
         await self.mark(1)

@@ -80,9 +80,9 @@ class AssetTest(unittest.IsolatedAsyncioTestCase):
         for url in ("file:///tmp/private", "http://example.org/a", "https://user@site.test",
                     "https://example.org:8000/path"):
             with self.assertRaises(ValueError):
-                await art._download(url)
+                await art.download(url)
         urls = ["file:///tmp/a", "qbot-image:other", "data:image/png;base64,YQ=="]
-        with patch.object(art, "_download", new_callable=AsyncMock) as get:
+        with patch.object(art, "download", new_callable=AsyncMock) as get:
             self.assertEqual(await art.resolve(urls, {}), [None] * 3)
             get.assert_not_awaited()
 
@@ -92,7 +92,7 @@ class AssetTest(unittest.IsolatedAsyncioTestCase):
         stream = io.BytesIO()
         Image.new("RGBA", (1800, 600), (0, 255, 0, 0)).save(stream, "PNG")
         data = stream.getvalue()
-        with patch.object(art, "_download", return_value=data) as get:
+        with patch.object(art, "download", return_value=data) as get:
             images = await art.resolve(["https://example.org/asset"] * 6, {})
             self.assertEqual(get.await_count, art.MAX_IMAGES)
         with Image.open(io.BytesIO(base64.b64decode(images[0].split(",")[1]))) as im:
@@ -110,5 +110,5 @@ class AssetTest(unittest.IsolatedAsyncioTestCase):
         with patch("aiohttp.ClientSession.get", new_callable=MagicMock) as get:
             get.return_value.__aenter__.return_value = response
             with self.assertRaises(ValueError):
-                await art._download("https://example.org/image")
+                await art.download("https://example.org/image")
             get.assert_called_once()

@@ -36,6 +36,7 @@ Qbot 是一个 AstrBot 插件，让 QQ 群聊和私聊各自使用合适的助�
 | --- | --- |
 | 管理用户、切换模型、设置思考等级 | [指令与权限](docs/commands.md) |
 | 创建私有角色、配置素材与存档、分配 Skill | [角色与会话](docs/roles.md) |
+| 配置网页、知乎、搜图、统计和订阅生图 | [Magpie 工具](docs/magpie.md) |
 | 配置长图、排查群聊定时消息 | [QQ 消息](docs/qq.md) |
 | 理解代码、运行测试、打包与回滚 | [开发与发布](docs/development.md) |
 | 在管理员私聊中使用 Codex 维护 Qbot | [可选的宿主机服务](deploy/README.md) |

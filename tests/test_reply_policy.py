@@ -89,7 +89,7 @@ class CardTest(unittest.IsolatedAsyncioTestCase):
             "段落一\n\n![图注 <示例>](" + url + ")\n\n段落二 $x^2$\n\n"
             "![缺图](https://example.org/missing)\n\n![](" + url + ")\n\n段落三"
         )
-        with patch.object(illustrations, "_download",
+        with patch.object(illustrations, "download",
                           side_effect=[data.getvalue(), TimeoutError()]) as fetch:
             (png,) = await self.renderer.render(text, sources={})
             self.assertEqual(fetch.await_count, 2)

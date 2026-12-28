@@ -325,6 +325,25 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         self.plugin.put_kv_data.assert_not_awaited()
         self.provider.text_chat.assert_not_called()
 
+    async def test_status_only_shows_statistics_with_all_authorized_hub_tools(self):
+        magpie = importlib.import_module(f"{self.entry.__package__}.qbot.chat.magpie")
+        manager = self.status_setup()
+        names = [*sorted(magpie.HUB), magpie.CODE, magpie.GENERATE, magpie.RESULT,
+                 "mcp__magpie_hub__unexpected"]
+        for name in names:
+            manager.func_list.append(self.entry.FunctionTool(
+                name=name, description="demo", parameters={}, handler=AsyncMock(),
+            ))
+        status = await self.invoke(self.event("状态", sender=USER))
+        self.assertIn("统计计算", status)
+        self.assertIn("图片搜索", status)
+        self.assertEqual(status.count("订阅生图"), 1)
+        self.assertNotIn("unexpected", status)
+        next(t for t in manager.func_list if t.name == magpie.IMAGES).active = False
+        status = await self.invoke(self.event("状态", sender=USER))
+        self.assertNotIn("统计计算", status)
+        self.assertNotIn("图片搜索", status)
+
     async def test_status_role_overrides_effort_and_filters_without_opening_saves(self):
         self.status_setup()
         self.plugin._persona = AsyncMock(return_value=self.entry.Persona(

@@ -13,6 +13,8 @@ from .access import valid_name as _valid_name
 
 _MAX_CONTENT_BYTES = 1024 * 1024
 _MAX_MODULES = 16
+ZHIHU = "mcp__magpie_hub__qbot_zhihu__"
+_DIRECT = "mcp__zhihu__"
 
 
 @contextmanager
@@ -52,7 +54,13 @@ class Persona:
     role_state: bool = False
 
     def allows_tool(self, name: str) -> bool:
-        return (self.enable is None or name in self.enable) and name not in self.disable
+        # Keep the same role grants and exclusions across both Zhihu transports.
+        names = {name}
+        if name.startswith(ZHIHU):
+            names.add(_DIRECT + name.removeprefix(ZHIHU))
+        elif name.startswith(_DIRECT):
+            names.add(ZHIHU + name.removeprefix(_DIRECT))
+        return (self.enable is None or not names.isdisjoint(self.enable)) and names.isdisjoint(self.disable)
 
 
 def _qq_reply_policy(folder: int, role_id: str) -> bool | None:

@@ -9,6 +9,7 @@ from astrbot.api.agents import AgentContextWrapper, AstrAgentContext
 from astrbot.api.event import AstrMessageEvent
 from astrbot.api.platform import MessageType
 
+from ..chat import magpie
 from ..chat.effort import ChatModel
 from ..permissions import Action, Permissions, Role
 from ..roles.persona import Persona, role_label
@@ -51,6 +52,7 @@ def help_text(event: AstrMessageEvent, permissions: Permissions) -> str:
 
 
 _LABELS = {
+    **magpie.LABELS,
     "mcp__zhihu__global_search": "知乎全网搜索",
     "mcp__zhihu__hot_list": "知乎热榜",
     "mcp__zhihu__zhihu_search": "知乎站内搜索",
@@ -110,7 +112,8 @@ async def _registered(
             continue
         if _selected(tool, selection) and await tool.check_permission(caller) is None:
             names.append(tool.name)
-    return sorted(names)
+    active = set(names)
+    return sorted(name for name in active if magpie.available(name, active))
 
 
 async def _tools(

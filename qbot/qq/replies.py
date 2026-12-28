@@ -1,77 +1,60 @@
 """Apply the same QQ output policy to replies and native proactive messages."""
 
-import asyncio
-import tempfile
-from pathlib import Path
 from weakref import WeakKeyDictionary
 
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, ResultContentType
 from astrbot.api.message_components import Image, Plain
-from astrbot.api.star import Star, StarTools
+from astrbot.api.star import Star
 
+from ..chat.pictures import ORIGINALS, temporary_image
 from .card import CardRenderer
 from .illustrations import compact, model_text, reference
 from .policy import is_news, needs_card, preview
 from .themes import PLATFORMS, CardThemes, destination
 
 
-def _write_png(png: bytes) -> str:
-    # The native tool accepts local images under AstrBot's temporary data directory.
-    data = StarTools.get_data_dir("astrbot_plugin_qbot").parents[1]
-    temp = data / "temp"
-    temp.mkdir(exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        dir=temp, prefix="qbot-", suffix=".png", delete=False
-    ) as f:
-        try:
-            f.write(png)
-            f.flush()
-        except BaseException:
-            Path(f.name).unlink(missing_ok=True)
-            raise
-        return f.name
+def _gallery(text, originals):
+    """An image-only answer may use Markdown even when attachments were requested."""
+    if not originals or "![" not in text:
+        return []
+    from markdown_it import MarkdownIt
+
+    paths = []
+    for block in MarkdownIt("commonmark").parse(text):
+        if block.type in ("paragraph_open", "paragraph_close"):
+            continue
+        if block.type != "inline":
+            return []
+        for item in block.children or ():
+            if item.type in ("softbreak", "hardbreak") or (
+                item.type == "text" and not item.content.strip()
+            ):
+                continue
+            if item.type != "image" or item.attrGet("src") not in originals:
+                return []
+            paths.append(originals[item.attrGet("src")])
+    return [Image.fromFileSystem(path) for path in dict.fromkeys(paths)]
 
 
-async def _temporary_image(event: AstrMessageEvent, png: bytes) -> str:
-    write = asyncio.create_task(asyncio.to_thread(_write_png, png))
-    try:
-        path = await asyncio.shield(write)
-    except asyncio.CancelledError:
-        Path(await write).unlink(missing_ok=True)
-        raise
-    event.track_temporary_local_file(path)
-    return path
-
-
-def _interleave(parts, sources, *, tool=False):
-    """Only fold images between text segments. Keep standalone attachments intact."""
-    def is_text(part):
-        if tool:
-            return isinstance(part, dict) and str(part.get("type")).lower() == "plain"
-        return isinstance(part, Plain)
-
-    positions = [i for i, part in enumerate(parts) if is_text(part)]
+def _interleave(parts, sources):
+    """In an assistant article, embed only images between two paragraphs."""
+    positions = [i for i, part in enumerate(parts) if isinstance(part, Plain)]
     if len(positions) < 2:
         return parts
     result = list(parts)
     for i in range(positions[0] + 1, positions[-1]):
         part = parts[i]
-        if tool:
-            if not isinstance(part, dict) or part.get("type") != "image" or part.get("path"):
-                continue
-            src = part.get("url")
-        elif isinstance(part, Image):
-            src = part.file or part.url
-        else:
+        if not isinstance(part, Image):
             continue
+        src = part.file or part.url
         if not isinstance(src, str):
             continue
         if src.startswith("base64://"):
             src = "data:image/png;base64," + src[9:]
         if src.startswith(("https://", "data:image/")):
             text = f"\n\n![]({reference(src, sources)})\n\n"
-            result[i] = {"type": "plain", "text": text} if tool else Plain(text)
+            result[i] = Plain(text)
     return result
 
 
@@ -117,6 +100,11 @@ class QQReplies:
         texts = [part.text for part in chain if isinstance(part, Plain)]
         if not texts:
             return
+        if result.is_llm_result() and len(texts) == len(chain):
+            gallery = _gallery("".join(texts), event.get_extra(ORIGINALS))
+            if gallery:
+                result.chain = gallery
+                return
         try:
             settings = self.context.get_config(umo=event.unified_msg_origin)
             prefix = settings.get("platform_settings", {}).get("reply_prefix", "")
@@ -144,7 +132,7 @@ class QQReplies:
             if getattr(raw, "channel_id", None) or getattr(raw, "guild_id", None):
                 # The QQ channel API requires a local file, unlike groups and C2C.
                 images = [
-                    Image.fromFileSystem(await _temporary_image(event, data))
+                    Image.fromFileSystem(await temporary_image(event, data))
                     for data in pages
                 ]
             else:
@@ -169,7 +157,8 @@ class QQReplies:
         texts, others = [], []
         index = None
         sources = {}
-        for msg in _interleave(messages, sources, tool=True):
+        # Explicit media in a send action stay attachments, even between captions.
+        for msg in messages:
             if not isinstance(msg, dict):
                 return
             kind = str(msg.get("type", "")).lower()
@@ -188,7 +177,7 @@ class QQReplies:
                 msg = {key: value for key, value in msg.items() if key != "text"}
             others.append(msg)
         question = event.get_message_str() or ""
-        text = compact("".join(texts), sources)
+        text = compact(("\n" if others else "").join(texts), sources)
         if index is None or not needs_card(text, question):
             return
         fallback = {"type": "plain", "text": preview(text)}
@@ -196,7 +185,7 @@ class QQReplies:
         try:
             pages = await self._render(text, question, target, sources)
             images = [
-                {"type": "image", "path": await _temporary_image(event, data)}
+                {"type": "image", "path": await temporary_image(event, data)}
                 for data in pages
             ]
             args["messages"] = [*others[:index], *images, *others[index:]]
