@@ -344,6 +344,8 @@ class QbotPlugin(Star):
                 selected,
                 audience=self.permissions.audience(event),
             )
+            if selected and role.role_id != selected:
+                event.set_extra("_qbot_role_fallback", True)
         except (OSError, ValueError, RecursionError):
             # Parsing exceptions can contain private paths or source lines.
             self.logger.warning("Qbot 人设读取失败，本次请求保留原有提示词。")

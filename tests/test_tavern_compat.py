@@ -180,3 +180,52 @@ class UpgradeTests(TavernFixture):
             ids.append(req.conversation.cid)
             self.assertIn("Northern route", req.system_prompt)
         self.assertNotEqual(*ids)
+
+    async def unbound_legacy_selection(self):
+        # A text role has been replaced in place. Only the old role choice survives.
+        from importlib import import_module
+
+        sessions = import_module(self.main.__package__ + ".qbot.roles.sessions")
+        await self.plugin.put_kv_data(sessions._session_key(self.event()), "ferry")
+        history = [{"role": "user", "content": "旧角色专属的对话"}]
+        return await self.manager.new_conversation(self.origin, content=history)
+
+    async def test_replaced_text_role_first_turn_cannot_relabel_old_chat_as_assistant(self):
+        old = await self.unbound_legacy_selection()
+        msg = self.event()
+        await self.plugin.prepare_qq_reply(msg)
+        self.assertFalse(msg.is_stopped())
+        first = await self.request(msg)
+        self.assertEqual(first.contexts, [])
+        self.assertNotEqual(first.conversation.cid, old)
+        self.assertIn("默认", await self.switch("默认"))
+        self.assertNotEqual((await self.current()).cid, old)
+        self.assertEqual(json.loads((await self.current()).history), [])
+        self.assertIn("已切换", await self.switch("ferry"))
+        self.assertEqual((await self.current()).cid, first.conversation.cid)
+        archived = await self.manager.get_conversation(self.origin, old)
+        self.assertEqual(
+            json.loads(archived.history), [{"role": "user", "content": "旧角色专属的对话"}]
+        )
+
+    async def test_replaced_text_role_first_switch_to_assistant_is_also_isolated(self):
+        old = await self.unbound_legacy_selection()
+        self.assertIn("默认", await self.switch("默认"))
+        assistant = await self.current()
+        self.assertNotEqual(assistant.cid, old)
+        self.assertEqual(json.loads(assistant.history), [])
+        self.assertIn("Welcome", await self.switch("ferry"))
+        self.assertNotIn((await self.current()).cid, (old, assistant.cid))
+        await self.switch("默认")
+        self.assertEqual((await self.current()).cid, assistant.cid)
+
+    async def test_revoked_unbound_role_cannot_leak_history_to_fallback(self):
+        old = await self.unbound_legacy_selection()
+        self.access.write_text("[roles.ferry]\nenabled=false")
+        msg = self.event()
+        await self.plugin.prepare_qq_reply(msg)
+        self.assertFalse(msg.is_stopped())
+        req = await self.request(msg)
+        self.assertNotEqual(req.conversation.cid, old)
+        self.assertEqual(req.contexts, [])
+        self.assertNotIn("Guide ferry", req.system_prompt)

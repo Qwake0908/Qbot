@@ -125,20 +125,30 @@ class RoleChats:
         origin = event.unified_msg_origin
         key = _key(origin)
         state = await self.star.get_kv_data(key, None)
-        if state is None and not card:
-            if save:
-                await save()
-            return ""  # Preserve the legacy workflow until this chat uses V3.
+        old = "none"
+        if state is None:
+            # Before V3 the same CID could contain turns from several text roles.
+            # An existing V3 selection with no binding is a converted or unbound
+            # role. A revoked selection can also have fallen back to the assistant.
+            prior = previous if save else role
+            isolated = bool((prior and prior.tavern) or event.get_extra("_qbot_role_fallback"))
+            if not card and not isolated:
+                if save:
+                    await save()
+                return ""
+            if previous and not isolated:
+                old = _slot(previous)
+            if getattr(event, "source", None) is not None:
+                raise ValueError("An automatic wakeup cannot initialize role bindings")
         if not role or not origin or not event.get_platform_id() or not event.get_session_id():
             raise ValueError("Unverified conversation owner")
         slot = _slot(role)
         manager = self.star.context.conversations
         current = await manager.get_curr_conversation_id(origin)
         if state is None:
-            # Record the previous selection before new_conversation changes it.
-            old = _slot(previous) if previous and not previous.tavern else "text/assistant"
+            # Keep unowned history in AstrBot without assigning it to another role.
             state = {
-                "links": {old: current} if current else {},
+                "links": {old: current} if current and old != "none" else {},
                 "active": old,
                 "owner": _owner(event),
             }

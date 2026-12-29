@@ -74,7 +74,7 @@ async def switch_role(event: AstrMessageEvent, plugin: QbotPlugin) -> str:
         return role
 
     async def activate(role: Persona, save: SaveSelection) -> str:
-        previous = await plugin._persona(event) if role.tavern else None
+        previous = await plugin._persona(event)
         greeting = await plugin.chats.route(
             event, role, previous=previous, opening=opening, save=save
         )

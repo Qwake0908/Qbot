@@ -55,6 +55,30 @@ class RoleVisibilityTest(unittest.IsolatedAsyncioTestCase):
         self.access = root / "access.toml"
         self.access.write_text(ACCESS)
 
+    async def asyncSetUp(self):
+        from astrbot.core.conversation_mgr import ConversationManager
+        from astrbot.core.db.sqlite import SQLiteDatabase
+        from astrbot.core.utils.shared_preferences import SharedPreferences
+
+        root = self.plugin.data_dir
+        db = SQLiteDatabase(str(root / "test.db"))
+        self.addAsyncCleanup(db.engine.dispose)
+        await db.initialize()
+        prefs = SharedPreferences(db, str(root / "prefs.json"))
+        await prefs.initialize()
+        self.addAsyncCleanup(prefs.close)
+        self.enterContext(patch("astrbot.core.conversation_mgr.sp", prefs))
+        self.plugin.context.conversations = ConversationManager(db)
+        self.addAsyncCleanup(self.plugin.terminate)
+
+    async def prepare(self, event):
+        await self.plugin.prepare_qq_reply(event)
+        self.assertFalse(event.is_stopped())
+        manager = self.plugin.context.conversations
+        origin = event.unified_msg_origin
+        cid = await manager.get_curr_conversation_id(origin)
+        return await manager.get_conversation(origin, cid) if cid else None
+
     def event(
         self,
         text,
@@ -76,6 +100,7 @@ class RoleVisibilityTest(unittest.IsolatedAsyncioTestCase):
         msg = AstrBotMessage()
         msg.type = MessageType.GROUP_MESSAGE if group else MessageType.FRIEND_MESSAGE
         msg.group_id = group
+        msg.self_id = "bot"
         msg.sender = MessageMember(user_id=user, nickname="vip")
         msg.message = []
         meta = PlatformMetadata(platform, "test", instance)
@@ -100,9 +125,11 @@ class RoleVisibilityTest(unittest.IsolatedAsyncioTestCase):
         current = await self.command("当前角色", **chat)
         self.assertIn(role, current)
         event = self.event("Hello", **chat)
-        req = ProviderRequest(prompt="Hello", system_prompt="Existing")
-        await self.plugin.prepare_qq_reply(event)
+        req = ProviderRequest(
+            prompt="Hello", system_prompt="Existing", conversation=await self.prepare(event)
+        )
         await self.plugin.inject_persona(event, req)
+        self.assertFalse(event.is_stopped())
         self.assertIn("Existing", req.system_prompt)
         self.assertIn(f"Sample prompt for {role}", req.system_prompt)
         if role != "museum":
@@ -130,10 +157,11 @@ class RoleVisibilityTest(unittest.IsolatedAsyncioTestCase):
             "skills": ["map"] if name == "qbot-skills-map" else [],
         }
         event = self.event("Hello", **chat)
-        await self.plugin.prepare_qq_reply(event)
+        conversation = await self.prepare(event)
         self.assertEqual(snapshot["agent"]["config"]["persona"]["persona_id"], profile)
-        req = ProviderRequest()
+        req = ProviderRequest(conversation=conversation)
         await self.plugin.inject_persona(event, req)
+        self.assertFalse(event.is_stopped())
         self.assertIn(f"Sample prompt for {role}", req.system_prompt)
 
     async def test_skill_profile_follows_role_and_live_mapping(self):
@@ -159,6 +187,19 @@ class RoleVisibilityTest(unittest.IsolatedAsyncioTestCase):
         await self.check_skill_profile("assistant", "qbot-skills-empty")
         self.access.write_text(ACCESS)
         await self.check_skill_profile("museum", "qbot-skills-map")
+
+    async def test_revocation_without_bot_identity_stops_before_reusing_history(self):
+        await self.command("切换角色 museum")
+        self.access.write_text(ACCESS.replace("demo:vip", "demo:other"))
+        event = self.event("Hello")
+        event.message_obj.self_id = ""
+        await self.plugin.prepare_qq_reply(event)
+        self.assertTrue(event.is_stopped())
+        self.assertIsNone(
+            await self.plugin.context.conversations.get_curr_conversation_id(
+                event.unified_msg_origin
+            )
+        )
 
     async def test_skill_profiles_fail_closed_without_overriding_shared_settings(self):
         from astrbot.core.config.snapshot import AstrBotConfigSnapshot
@@ -306,10 +347,23 @@ class RoleVisibilityTest(unittest.IsolatedAsyncioTestCase):
         )
         await self.command("切换角色 museum", platform="telegram", **chat)
         await self.check_active("museum", platform="telegram", **chat)
-        await self.check_active("assistant", **chat)
+        await self.check_active("assistant", instance="qq", **chat)
         await self.check_active("assistant", platform="telegram", group="group", **chat)
         self.access.write_text("[roles.museum]\nenabled=false")
         await self.check_active("assistant", platform="telegram", **chat)
+
+    async def test_reused_instance_id_cannot_restore_a_different_platforms_history(self):
+        self.access.write_text(
+            '[roles.museum]\nenabled=true\nvisibility="private"\nplatforms=["telegram"]'
+        )
+        chat = {"admin": True, "user": "owner"}
+        await self.command("切换角色 museum", platform="telegram", **chat)
+        await self.check_active("museum", platform="telegram", **chat)
+        await self.check_active("assistant", **chat)
+        self.access.write_text("[roles.museum]\nenabled=false")
+        event = self.event("Hello", platform="telegram", **chat)
+        await self.plugin.prepare_qq_reply(event)
+        self.assertTrue(event.is_stopped())
 
     async def test_revocation_also_blocks_local_assets(self):
         from astrbot.api.provider import ProviderRequest
