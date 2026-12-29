@@ -2,9 +2,56 @@
 
 Qbot 自带 [助手](../roles/assistant/role.toml)，安装后即可使用。只想切换已有角色时，直接在目标会话发送 `/角色列表`，用 `/切换角色 标识` 选择，再用 `/当前角色` 确认。
 
-新增角色时，先在仓库外编写角色卡、提示词和访问规则，再安装到 AstrBot 的插件数据目录。**谁能在聊天中使用角色**由 `access.toml` 决定。**哪些文件可以进入公开仓库**由 `publish.toml` 决定。两份名单互相独立，日常使用只需前者。
+角色数据放在仓库外。可直接导入 V3 JSON，也可以自行维护 Markdown 模块。**谁能在聊天中使用角色**由 `access.toml` 决定。**哪些 Markdown 文件可以进入公开仓库**由 `publish.toml` 决定。导入的 V3 卡始终留在私有数据目录。
 
-[建卡](#创建第一个角色) · [安装](#安装到插件数据目录) · [可见性](#控制角色可见性) · [素材](#按需读取素材) · [存档](#保存角色进度) · [Skill](#按角色选择-astrbot-skill) · [公开导出](#可选的公开导出)
+[导入 V3](#导入-v3-角色卡) · [Markdown 建卡](#创建第一个角色) · [整库安装](#安装到插件数据目录) · [可见性](#控制角色可见性) · [素材](#按需读取素材) · [存档](#保存角色进度) · [Skill](#按角色选择-astrbot-skill) · [公开导出](#可选的公开导出)
+
+## 导入 V3 角色卡
+
+准备好 Linux、Python 3.12+ 和已存在的插件数据目录。使用与插件同版本的 Qbot 源码，在仓库根目录运行[导入脚本](../scripts/import_v3.py)。脚本只依赖标准库，不随插件 ZIP 分发。聊天指令只接受角色标识，文件、路径和网址都不能在聊天中导入。
+
+假设已有一份 `ferry.v3.json`，可以先预览将导入的标识、可选开场、世界书条目数和兼容性提示。确认后再执行第二条命令。
+
+```sh
+PLUGIN_DATA=/path/to/astrbot/data/plugin_data/astrbot_plugin_qbot
+CARD=/path/to/cards/ferry.v3.json
+python3 scripts/import_v3.py "$PLUGIN_DATA" "$CARD"
+python3 scripts/import_v3.py "$PLUGIN_DATA" "$CARD" --apply
+```
+
+在已接入 AstrBot 的 QQ 官方机器人（含 Webhook）和 Telegram 分别用管理员账号私聊。发送 `/角色列表`，再发 `/切换角色 ferry`。若有多个开场，可用 `/切换角色 ferry 2` 另开一局。普通聊天沿用 AstrBot 当前配置的模型。若只需要卡内人设，将 AstrBot 人格设为「无」，避免再叠加一份设定或开场。
+
+- **标识**从文件名去掉 `.v3.json` 或 `.json` 得到，以小写字母开头，仅含小写字母、数字、短横线和下划线，最多 64 个字符。可用 `"ferry-v3=$CARD"` 指定独立标识，适合中文文件名或已有同名 Markdown 角色的情况。内置角色和 Markdown 角色不会被覆盖。
+- **权限**沿用同标识的已有规则，包括停用规则。没有规则的新角色限 QQ 和 Telegram 的管理员私聊，默认工具白名单为空。更改用户、群、工具或模型时使用下文的整库安装流程。卡内文字和扩展都不能授予权限。
+- **增量更新**可以在同一命令中传多张卡，整批验证通过才替换。文件内容相同则跳过，更新同名 V3 卡须显式加 `--replace`。保留原有配置、其他角色和历史。只将同一角色的新版覆盖到原标识，独立故事可用新标识。
+- **移到其他前端**直接取用原文件或 `library/roles/ferry/card.v3.json`。导入按字节原样保留 JSON，包含作者备注等非提示字段。分享前检查原卡。会话、权限、模型和工具配置不写回卡中。
+
+### 文本卡支持范围
+
+| 内容 | Qbot 的处理 |
+| --- | --- |
+| [Character Card V3](https://github.com/kwaroran/character-card-spec-v3/blob/f3a86af019fbd99f788f7a1155f399655b34ab35/SPEC_V3.md#L63-L115) | UTF-8 JSON，最多 1 MiB，`spec = chara_card_v3`、`spec_version = 3.0`。加载名称、描述、性格、场景，单次替换 `{{char}}` 和 `{{user}}`。昵称为空时用「用户」 |
+| 开场与示例 | 先取非空 `first_mes`，再按顺序取 `alternate_greetings`。只把选定的开场作为一条助手消息写入新对话。`mes_example` 作为带标签的示例文本放入本轮系统提示 |
+| 卡内 `character_book` | 处理启用的常驻条目或普通子串关键词。按 `case_sensitive` 区分大小写。`selective=true` 默认需主、次关键词各命中一个，支持 `extensions.selectiveLogic` 的 0 至 3 四种条件 |
+| 窗口与持续 | 本次输入计入深度。条目 `extensions.scan_depth` 优先于全书深度，均缺省时看最近 4 条。按用户和助手消息数计算 `extensions.sticky`，含触发消息，有效期内重复命中不续期。工具、示例、系统消息和其他世界书正文不参加扫描 |
+| 顺序与预算 | 已持续生效的条目、常驻条目优先，此后优先保留 `insertion_order` 较大的条目。按 `before_char` 或 `after_char` 位置从小到大排列。`token_budget` 缺省或为 0 时不限。预算按连续 ASCII 每 4 个字符约 1 个 token、其他字符各约 1 个估算，仅约束世界书正文 |
+| 兼容限制 | 只读文本 JSON。保留但不启用 `system_prompt`、`post_history_instructions`、群专用开场、资源和脚本。正则关键词、递归扫描、非零延迟或冷却、不支持的插入位置会导致验证失败。其他前端的扩展可能只保留原文 |
+
+持续时间对照 [SillyTavern 1.20.1 的计时规则](https://github.com/SillyTavern/SillyTavern/blob/591f1ebe607ef8939317be695b4c6235b98ae4fc/public/scripts/world-info.js#L614-L659)。例如，用户触发后，下一条助手回复和下一条用户消息已过去两条。此时 `sticky=2` 已到期，`sticky=3` 仍生效。到期后若关键词仍在扫描窗口内，可以再次触发。Qbot 从当前可见对话重建条件，清空、裁剪或编辑历史会影响结果。
+
+### 在整库中维护 V3 卡
+
+若平时使用 `install_roles.py`，请将新增角色目录和对应访问规则也纳入仓库外的完整角色源目录。首次建立源目录时，可将已验证的 `library/` 复制到独立目录后再编辑。后续整库安装会移除源目录中缺少的角色。不要手工修改已安装的快照或其校验文件。
+
+每个 V3 角色目录由 `card.v3.json` 与下面的 `role.toml` 组成。访问规则与 Markdown 角色共用。无需为两个平台各维护一份。
+
+```toml
+id = "ferry"
+format = "chara_card_v3"
+
+[tools]
+enable = []
+```
 
 ## 创建第一个角色
 
@@ -84,7 +131,11 @@ python3 scripts/install_roles.py "$SOURCE" "$PLUGIN_DATA" --apply
 | 私聊 | Qbot 高级用户和 AstrBot 管理员 | 同一平台实例下的当前用户 |
 | 群聊 | AstrBot 管理员 | 同一平台实例下的当前群，全群共用 |
 
-Qbot 先检查身份和角色可用性，再将选择写入 AstrBot 插件键值存储。插件重载或服务重启后，选择仍有效。切换不会清空或复制消息历史，会话隔离继续由 AstrBot 管理。已开始的请求沿用本轮角色提示词和配置。
+Qbot 先检查身份和角色可用性，再将选择写入 AstrBot 插件键值存储。插件重载或服务重启后，选择仍有效。全程只使用 Markdown 角色时，角色切换沿用当前 AstrBot 对话。
+
+首次使用 V3 角色时，Qbot 保存原角色的对话标识。此后每个角色分别关联该会话中的一条 AstrBot 对话，切回原角色会恢复其最近一次对话。只记录标识，消息历史由 AstrBot 保存。两个平台、不同机器人实例、群与私聊互相独立。若 AstrBot 开启群内按成员隔离，角色选择全群共享，各成员仍有自己的历史。
+
+带编号切换保留旧对话，改为关联新对话。使用 `/clear` 只清空当前对话，重新选择开场请用编号。使用 AstrBot 的 `/new` 后，下一条普通消息会沿用空对话。手工选中其他有内容的对话不会自动将它与当前角色绑定。角色存档与对话分开，另开对话不会自动清除已启用的存档。
 
 ## 控制角色可见性
 

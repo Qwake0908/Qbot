@@ -138,6 +138,15 @@ class PublishRolesTest(unittest.TestCase):
                 self.plan.write_text(plan)
                 self.publish(valid=False)
 
+    def test_external_v3_is_private_even_when_listed(self):
+        folder = self.source / "roles/museum"
+        (folder / "role.toml").write_text('id="museum"\nformat="chara_card_v3"\n')
+        (folder / "card.v3.json").write_text(
+            '{"spec":"chara_card_v3","spec_version":"3.0","data":{"name":"not-for-export"}}'
+        )
+        self.plan.write_text('[github]\nroles=["museum"]\n')
+        self.publish(valid=False)
+
     def test_reject_mismatched_role_id(self):
         (self.role / "role.toml").write_text(
             'id="museum"\nname="Helper"\nmodules=["identity"]'

@@ -37,12 +37,16 @@ qbot/qq/themes.py
 qbot/qq/waiting.py
 qbot/roles/__init__.py
 qbot/roles/access.py
+qbot/roles/conversations.py
 qbot/roles/persona.py
 qbot/roles/sessions.py
 qbot/roles/skills.py
 qbot/roles/state.py
 qbot/roles/store.py
 qbot/roles/tools.py
+qbot/tavern/__init__.py
+qbot/tavern/cards.py
+qbot/tavern/worldbook.py
 roles/assistant/prompts/help.md
 roles/assistant/prompts/identity.md
 roles/assistant/prompts/news.md

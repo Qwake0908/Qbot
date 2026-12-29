@@ -13,6 +13,7 @@
 | 搜索、统计与图片发送 | [magpie.py](../qbot/chat/magpie.py) 适配 MCP，[image_models.py](../qbot/chat/image_models.py) 处理会话的生图偏好，[pictures.py](../qbot/chat/pictures.py) 核验图片并管理临时文件。部署见 [Magpie 工具](magpie.md) |
 | 公网下载与附件 | [web.py](../qbot/chat/web.py) 校验地址和切换线路，[pages.py](../qbot/chat/pages.py) 提取正文，[attachments.py](../qbot/chat/attachments.py) 预取附件并调用原生发送工具 |
 | 角色的加载与可见性 | [qbot/roles/](../qbot/roles/) 下的 `persona.py` 解析角色卡，`access.py` 校验规则，`sessions.py` 保存选择 |
+| V3 文本卡与独立对话 | [import_v3.py](../scripts/import_v3.py) 增量导入，[cards.py](../qbot/tavern/cards.py) 解析字段，[worldbook.py](../qbot/tavern/worldbook.py) 组装本轮提示，[conversations.py](../qbot/roles/conversations.py) 关联 AstrBot 对话 |
 | 角色的素材、存档和技能 | [tools.py](../qbot/roles/tools.py) 读取素材，[state.py](../qbot/roles/state.py) 与 [store.py](../qbot/roles/store.py) 管理存档，[skills.py](../qbot/roles/skills.py) 选择清单 |
 | QQ 回复与群消息投递 | [qbot/qq/](../qbot/qq/) 下的 `policy.py` 判断是否转图，`mathtext.py` 识别公式，`markup.py` 转换 Markdown，`card.py` 调用 Chromium，`card.css` 和 `layout.js` 负责样式与分页，`replies.py` 处理消息，`waiting.py` 处理等待和超时提示，`scenes.py` 恢复群场景 |
 
@@ -21,9 +22,13 @@
 ## 一条消息经过哪些步骤
 
 1. AstrBot 识别发送者和会话。匹配指令时，插件校验权限，直接返回指令结果。帮助和状态查询不会发起模型请求。
-2. 普通对话由 `prepare_qq_reply` 选出可访问的角色。角色可以指定模型提供商和 Skill 清单，设置仅作用于本轮消息。
+2. 普通对话由 `prepare_qq_reply` 选出可访问的角色。QQ 和 Telegram 在 AstrBot 读取历史前按会话选中角色对应的对话。角色可以指定模型提供商和 Skill 清单，设置仅作用于本轮消息。
 3. AstrBot 组装请求。Qbot 限制私聊定时任务，注入角色提示词、可用工具和存档摘要，再为最终模型选择思考等级。
 4. QQ 回复按角色设置保留文字或转成长图。主动消息在原生发送工具调用前应用同一规则。实际投递由 AstrBot 和 QQ 平台完成。
+
+在 [AstrBot 4.30.5 的等待钩子](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.5/astrbot/core/agent_input.py#L418-L449)中使用 [ConversationManager](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.5/astrbot/core/conversation_mgr.py#L280-L332) 选中对话。角色标识沿用 `role_v1_` 键。使用 V3 后，按 AstrBot 会话来源摘要在 `role_chats_v1_` 中关联角色与对话标识，并保留最近 16 次有消息标识的切换摘要。请求钩子再核对角色、会话归属和对话标识。V3 提示从本轮输入及原生历史计算，不修改 `req.contexts`。
+
+升级宿主时复测指令、等待钩子、原生历史读取和模型请求钩子的先后顺序。停用插件或回滚到不支持 V3 的版本前，先在使用过 V3 的会话切回助手并确认当前对话。旧版不会识别新绑定，AstrBot 本身仍会保留选中的历史。
 
 ### 清空上下文
 
@@ -52,6 +57,7 @@ bash scripts/setup.sh
 | --- | --- |
 | 指令和权限 | `test_permissions.py`、`test_effort.py`、`test_private_tasks.py` |
 | 角色和存档 | `test_cards.py`、`test_role_*.py`、`test_resources.py`、`test_state_tools.py` |
+| V3 导入、世界书与原生对话 | `test_tavern.py`、`test_tavern_sessions.py`，后者使用隔离的 AstrBot SQLite 数据库 |
 | 公网访问与媒体 | `test_public_web.py`、`test_magpie.py`、`test_reply_hooks.py`、`test_illustrations.py` |
 | QQ 消息与长图 | `test_qq_group_scene.py`、`test_reply_*.py`、`test_mathtext.py`、`test_astrbot.py` |
 | 目录与发行包 | `test_package.py`、`test_publish_roles.py`、`test_codex_*.py` |

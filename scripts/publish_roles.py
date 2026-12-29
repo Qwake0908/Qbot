@@ -75,6 +75,8 @@ def collect(source: Path) -> dict[str, bytes]:
                 _directory(role, parent) as folder,
             ):
                 card, prompts = read_card(folder, role)
+                if "format" in card:
+                    raise ValueError("External V3 cards cannot be bundled")
                 prefix = f"roles/{role}/"
                 result[prefix + "role.toml"] = public_manifest(card, paths)
                 for name, data in prompts.items():

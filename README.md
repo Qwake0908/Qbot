@@ -2,7 +2,7 @@
 
 Qbot 是一个 AstrBot 插件，让 QQ 群聊和私聊各自使用合适的助手。你可以给不同会话分配角色，控制谁能切换模型、创建私聊任务，并把长回答自动排成适合手机阅读的图片。
 
-自带 [Qbot 助手](roles/assistant/role.toml)。聊天模型、消息接入和定时调度沿用 AstrBot，可在管理面板独立升级插件。
+自带 [Qbot 助手](roles/assistant/role.toml)。在仓库外[导入一份 V3 JSON 角色卡](docs/roles.md#导入-v3-角色卡)，已接入 AstrBot 的 QQ 和 Telegram 就能按权限选择角色、开场和卡内世界书。两个平台的对话历史各自保存。聊天模型、消息接入和定时调度沿用 AstrBot。
 
 ## 先试这三条指令
 
@@ -36,7 +36,7 @@ Qbot 是一个 AstrBot 插件，让 QQ 群聊和私聊各自使用合适的助�
 | 想做什么 | 从这里开始 |
 | --- | --- |
 | 管理用户、切换模型、设置思考等级 | [指令与权限](docs/commands.md) |
-| 创建私有角色、配置素材与存档、分配 Skill | [角色与会话](docs/roles.md) |
+| 导入 V3 角色卡、创建 Markdown 角色、配置素材与存档 | [角色与会话](docs/roles.md) |
 | 配置网页、知乎、搜图、统计和订阅生图 | [Magpie 工具](docs/magpie.md) |
 | 配置长图、排查群聊定时消息 | [QQ 消息](docs/qq.md) |
 | 理解代码、运行测试、打包与回滚 | [开发与发布](docs/development.md) |

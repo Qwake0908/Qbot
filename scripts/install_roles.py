@@ -2,16 +2,19 @@
 
 import argparse
 import ctypes
+import fcntl
 import hashlib
 import os
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from qbot.roles.persona import (  # noqa: E402
+from qbot.roles.persona import (
     _directory,
     _read,
     _valid_name,
@@ -42,8 +45,10 @@ def snapshot(source, output):
                     raise ValueError
                 with _directory(role_id, roles) as folder:
                     target = output / "roles" / role_id
-                    (target / "prompts").mkdir(parents=True)
                     card, prompts = read_card(folder, role_id)
+                    target.mkdir(parents=True)
+                    if "modules" in card:
+                        (target / "prompts").mkdir()
                     (target / "role.toml").write_bytes(
                         _read(folder, "role.toml", 16384)
                     )
@@ -71,29 +76,27 @@ def digest(folder):
     return checksum.hexdigest()
 
 
-def install(source: Path, data: Path, apply: bool):
-    if (
-        source.resolve().is_relative_to(data.resolve())
-        or data.resolve().is_relative_to(source.resolve())
-        or data.is_symlink()
-    ):
-        raise ValueError
+@contextmanager
+def staged_library(data: Path, apply: bool):
+    """Serialize complete installs and incremental card imports for this target."""
     dest = data / "library"
-    with tempfile.TemporaryDirectory(dir=data) as tmp:
-        stage = Path(tmp) / "library"
-        stage.mkdir(mode=0o700)
-        snapshot(source, stage)
-        fingerprint = digest(stage)
-        (stage / STAMP).write_text(fingerprint)
+    with _directory(data) as directory, tempfile.TemporaryDirectory(dir=data) as tmp:
+        fcntl.flock(directory, fcntl.LOCK_EX)
         if dest.is_symlink():
             raise ValueError
-        if dest.exists():
-            current = digest(dest)
-            if (dest / STAMP).read_text() != current:
-                raise ValueError
-            if current == fingerprint:
-                print("本地角色已是最新版本。")
-                return
+        previous = digest(dest) if dest.exists() else None
+        if previous is not None and (dest / STAMP).read_text() != previous:
+            raise ValueError
+        stage = Path(tmp) / "library"
+        stage.mkdir(mode=0o700)
+        yield stage
+        fingerprint = digest(stage)
+        (stage / STAMP).write_text(fingerprint)
+        if dest.is_symlink() or (digest(dest) if dest.exists() else None) != previous:
+            raise ValueError
+        if previous == fingerprint:
+            print("本地角色已是最新版本。")
+            return
         if not apply:
             print("角色快照已验证。确认后使用 --apply 安装。")
             return
@@ -105,6 +108,17 @@ def install(source: Path, data: Path, apply: bool):
         else:
             stage.rename(dest)
         print("本地角色已安装。")
+
+
+def install(source: Path, data: Path, apply: bool):
+    if (
+        source.resolve().is_relative_to(data.resolve())
+        or data.resolve().is_relative_to(source.resolve())
+        or data.is_symlink()
+    ):
+        raise ValueError
+    with staged_library(data, apply) as stage:
+        snapshot(source, stage)
 
 
 if __name__ == "__main__":

@@ -27,6 +27,7 @@ from .qbot.qq.policy import GUIDE
 from .qbot.qq.replies import PLATFORMS, QQReplies
 from .qbot.qq.scenes import QQGroupScenes
 from .qbot.qq.waiting import QQWaiting
+from .qbot.roles.conversations import RoleChats, card_prompt, speaker
 from .qbot.roles.persona import Persona, resolve_role, role_label
 from .qbot.roles.sessions import RoleSessions
 from .qbot.roles.skills import select_skills
@@ -46,6 +47,7 @@ class QbotPlugin(Star):
         self.command_index = CommandIndex(self)
         self.effort = ChatEffort(self, self.permissions)
         self.roles = RoleSessions(self, self.permissions)
+        self.chats = RoleChats(self)
         self._personas: WeakKeyDictionary[AstrMessageEvent, Persona | None] = (
             WeakKeyDictionary()
         )
@@ -280,7 +282,7 @@ class QbotPlugin(Star):
 
     @filter.command("切换角色")
     async def switch_role(self, event: AstrMessageEvent) -> MessageEventResult:
-        """切换当前会话的角色，使用“默认”恢复默认角色。"""
+        """切换角色或恢复默认角色。V3 角色后加开场编号可另开对话。"""
         event.should_call_llm(True)
         text = await roles.switch_role(event, self)
         return _plain_reply(event, text)
@@ -349,14 +351,41 @@ class QbotPlugin(Star):
             req.system_prompt = (req.system_prompt or "").replace(previous, "", 1)
             req._qbot_prompt = ""
         role = await self._persona(event)
-        if not role:
+        try:
+            if not await self.chats.matches(event, role, req.conversation):
+                event.stop_event()
+                self.logger.warning("Qbot 角色与当前对话不匹配，已停止请求。")
+                return
+            if not role:
+                return
+            prompt = role.prompt
+            if role.tavern:
+                prompt = await asyncio.to_thread(
+                    card_prompt, role.tavern, req.conversation.history,
+                    req.prompt or "", speaker(event),
+                )
+                # A queued request can outlive its authorization or card revision.
+                audience = self.permissions.audience(event)
+                current_role = await asyncio.to_thread(
+                    resolve_role, self.data_dir, await self.roles.selected(event),
+                    audience=audience, strict=True,
+                )
+                if (
+                    current_role != role or audience != self.permissions.audience(event)
+                    or not await self.chats.matches(event, role, req.conversation)
+                ):
+                    event.stop_event()
+                    return
+        except Exception as exc:
+            event.stop_event()
+            self.logger.error("Qbot 无法确认角色上下文，已停止请求（%s）。", type(exc).__name__)
             return
 
         request = RoleRequest(ref(event), role, self.roles, self.data_dir)
         if role.provider or role.model:
             req.model = role.model
         req.func_tool = role_tools(req.func_tool, request)
-        block = f"<qbot_persona>\n{role.prompt}\n</qbot_persona>"
+        block = f"<qbot_persona>\n{prompt}\n</qbot_persona>"
         try:
             guide = await attach_state(req, request)
         except Exception as exc:
@@ -382,8 +411,15 @@ class QbotPlugin(Star):
 
     @filter.on_waiting_llm_request()
     async def prepare_qq_reply(self, event: AstrMessageEvent) -> None:
-        """Select the Skill list and provider before AstrBot builds the request."""
-        role = await self._persona(event)
+        """Select the conversation, skills and provider before AstrBot reads history."""
+        try:
+            async with self.roles.lock(event):
+                role = await self._persona(event)
+                await self.chats.route(event, role)
+        except Exception as exc:
+            event.stop_event()
+            self.logger.error("Qbot 无法隔离角色对话，已停止请求（%s）。", type(exc).__name__)
+            return
         profiles = self.config.get("skill_profiles", [])
         if profiles:
             try:

@@ -8,6 +8,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..tavern.cards import FILENAME, MAX_BYTES, SPEC, Card, parse_card
 from .access import Audience, Rule, parse_access
 from .access import valid_name as _valid_name
 
@@ -52,6 +53,7 @@ class Persona:
     role_id: str = ""
     display_name: str = ""
     role_state: bool = False
+    tavern: Card | None = field(default=None, repr=False)
 
     def allows_tool(self, name: str) -> bool:
         # Keep the same role grants and exclusions across both Zhihu transports.
@@ -172,7 +174,7 @@ def read_config(folder: int) -> dict:
 
 def read_card(folder: int, role_id: str) -> tuple[dict, dict[str, bytes]]:
     raw = tomllib.loads(_read(folder, "role.toml", 16384).decode("utf-8-sig"))
-    card = _options(raw, {"id", "name", "modules", "resources"})
+    card = _options(raw, {"id", "name", "modules", "resources", "format"})
     name = card.get("name", role_id)
     if (
         not _valid_name(role_id)
@@ -185,10 +187,14 @@ def read_card(folder: int, role_id: str) -> tuple[dict, dict[str, bytes]]:
         )
     ):
         raise ValueError("Invalid role")
+    _names(card.get("resources", []), _RESOURCE.fullmatch)
+    if "format" in card:
+        if card["format"] != SPEC or "modules" in card:
+            raise ValueError("Invalid card format")
+        return card, {FILENAME: _read(folder, FILENAME, MAX_BYTES)}
     modules = _names(card.get("modules"), _valid_name, maximum=_MAX_MODULES)
     if not modules:
         raise ValueError("Missing prompts")
-    _names(card.get("resources", []), _RESOURCE.fullmatch)
     prompts = {}
     with _directory("prompts", folder) as directory:
         remaining = _MAX_CONTENT_BYTES
@@ -242,8 +248,10 @@ def _load_card(root: Path, base: int, role_id: str, config: dict) -> Persona | N
     features = settings("features")
     tools = settings("tools")
     model = settings("model")
+    tavern = parse_card(prompts[FILENAME]) if FILENAME in prompts else None
     return Persona(
-        prompt="\n\n".join(
+        tavern=tavern,
+        prompt="" if tavern else "\n\n".join(
             data.decode("utf-8-sig").strip() for data in prompts.values()
         ),
         qq_reply_policy=features.get("qq_reply_policy", role_id == "assistant"),
@@ -255,7 +263,7 @@ def _load_card(root: Path, base: int, role_id: str, config: dict) -> Persona | N
         resources=tuple(card.get("resources", ())),
         source=root,
         role_id=role_id,
-        display_name=card.get("name", ""),
+        display_name=card.get("name", tavern.name if tavern else ""),
     )
 
 
@@ -331,7 +339,10 @@ def visible_roles(data_dir: Path, audience: Audience) -> list[str]:
                 continue
             role = _find_card(data_dir, base, _BUNDLED, role_id, config)
             if role is not None:
-                entries.append(role_label(role))
+                label = role_label(role)
+                if role.tavern and role.tavern.greetings:
+                    label += f" · {len(role.tavern.greetings)} 个开场"
+                entries.append(label)
         return entries
 
 
