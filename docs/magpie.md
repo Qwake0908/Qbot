@@ -32,6 +32,12 @@ Qbot 可以单独使用。需要这些工具时，在 AstrBot 配置 Magpie 的 
 
 会话偏好只作用于新建的生图请求。用户临时指定其他模型时，聊天模型可以传入本次的 `model`。省略参数时，Qbot 补入已保存且仍在清单内的模型 ID。没有偏好或原选项已下线时，交由 Magpie 选择默认值。查询已有任务始终沿用原任务 ID。
 
+## 聊天模型的图片与线路
+
+Qbot 在请求进入网关前[限制历史图片](commands.md#聊天图片与错误提示)。多轮工具调用还可使用 Magpie 的模型级限制。例如 `magpie provider set codex max-images.gpt-6.3-astra=4` 对该实例中使用这个订阅模型的所有客户端生效。它不限制生图数量，也不能替代网关的请求体大小限制。
+
+使用 Mihomo 时，可为 `chatgpt.com` 及子域设置独立的 `fallback` 组，把域名规则放在通用规则前。每 60 秒检查一次 `https://chatgpt.com/backend-api/codex/models`，超时 5 秒。此路径的无凭据探测预期返回 401 或 405。切换节点只影响后续连接，已断开的请求仍可能失败。使用同一代理的其他 ChatGPT 客户端也会遵循该规则，OpenAI API 可保留原线路。
+
 ## 公网访问回退
 
 在 AstrBot 的 Qbot 插件配置中，把 `web_fallback_proxy` 设为受信任的 `socks5://IP:端口` 并重载插件。留空关闭。需要 AstrBot 自带的 `httpx[socks]`。代理地址由运维人员配置，消息和模型参数不能选择出口。

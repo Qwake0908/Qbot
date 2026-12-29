@@ -115,6 +115,147 @@ class ReplyHooksTest(unittest.IsolatedAsyncioTestCase):
             else:
                 self.assertEqual(text, "TimeoutError")
 
+    async def test_native_failure_notices_hide_raw_details_in_both_delivery_modes(self):
+        from types import SimpleNamespace
+        from astrbot.api.event import MessageEventResult, ResultContentType
+        from astrbot.api.provider import ProviderRequest
+        from astrbot.core.agent.events import RuntimeErrorInfo, TurnFinished
+        from astrbot.core.agent.runtime import TurnResult, TurnStatus
+        from astrbot.core.agent_output import present_turn
+
+        for platform, failure, expected in (
+            ("qq_official_webhook", "All chat models failed: InternalServerError: 502 EOF", "连接"),
+            ("telegram", "Connection reset by peer", "连接"),
+            ("qq_official", "APITimeoutError: timed out", "超时"),
+            ("telegram", "HTTP 429", "繁忙"),
+            ("qq_official", "413 Payload Too Large", "内容过多"),
+            ("qq_official_webhook", "AuthenticationError: 401", "管理员"),
+            ("telegram", "ValueError", "暂时无法回答"),
+        ):
+            with self.subTest(platform=platform, failure=failure):
+                event = self.event(platform)
+                event.send = AsyncMock()
+                await self.plugin.prepare_qq_reply(event)
+                # Persona selection can reset the field before the request hook.
+                event.set_extra("persona_custom_error_message", None)
+                await self.plugin.filter_command_context(event, ProviderRequest(prompt="test"))
+                raw = failure + " https://gateway.invalid/private?key=hidden"
+                ctx = Mock(run_end_reason="error", run_error=raw)
+                await self.plugin.start_qq_wait(event, ctx)
+                await self.plugin.finish_qq_wait(event, ctx, None)
+                result = TurnResult(
+                    status=TurnStatus.FAILED, reason="error",
+                    error=RuntimeErrorInfo(code="provider_error", message=raw),
+                )
+
+                async def events():
+                    yield SimpleNamespace(payload=TurnFinished(result=result))
+
+                turn = SimpleNamespace(input=SimpleNamespace(event=event), events=events)
+                chains = [chain async for chain in present_turn(
+                    turn, streaming=event.get_extra("enable_streaming")
+                )]
+                self.assertEqual(len(chains), 1)
+                text = chains[0].get_plain_text()
+                self.assertIn(expected, text)
+                self.assertLessEqual(len(text), 50)
+                for detail in (failure, "https", "hidden", "gateway.invalid"):
+                    self.assertNotIn(detail, text)
+                event.set_result(MessageEventResult(
+                    chain=chains[0].chain, result_content_type=ResultContentType.LLM_RESULT,
+                ))
+                await self.plugin.format_qq_reply(event)
+                self.assertEqual(event.get_result().get_plain_text(), text)
+                self.assertFalse(event.get_result().use_t2i_)
+                self.assertEqual(ctx.run_error, raw)
+                event.send.assert_not_awaited()
+
+    async def test_only_actual_chat_failures_replace_diagnostics(self):
+        from astrbot.api.message_components import Plain
+
+        diagnostic = "LLM 响应错误: All chat models failed: 502 EOF https://gateway.invalid"
+        for platform, reason, replace in (
+            ("qq_official", "error", True),
+            ("qq_official_webhook", "completed", False),
+            ("telegram", "cancelled", False),
+            ("webchat", "error", False),
+        ):
+            event = self.event(platform, Plain(diagnostic))
+            ctx = Mock(run_end_reason=reason, run_error="502 EOF")
+            await self.plugin.finish_qq_wait(event, ctx, None)
+            await self.plugin.format_qq_reply(event)
+            text = event.get_result().get_plain_text()
+            if replace:
+                self.assertEqual(text, "模型连接暂时异常，请稍后重试。")
+            else:
+                self.assertEqual(text, diagnostic)
+
+    async def test_buffered_answer_before_timeout_is_not_a_failure_notice(self):
+        from astrbot.api.message_components import Plain
+
+        event = self.event("qq_official", Plain("已完成第一步。"))
+        ctx = Mock(run_end_reason="error", run_error="504 Gateway Timeout")
+        await self.plugin.finish_qq_wait(event, ctx, None)
+        await self.plugin.format_qq_reply(event)
+        self.assertEqual(event.get_result().get_plain_text(), "已完成第一步。")
+        self.assertIn("超时", event.get_extra("persona_custom_error_message"))
+
+    async def test_history_image_budget_reserves_current_uploads_and_quotes(self):
+        from copy import deepcopy
+        from astrbot.api.provider import ProviderRequest
+        from astrbot.core.agent.message import ImageURLPart, dump_messages, load_messages
+
+        def image(number):
+            return {"type": "image_url", "image_url": {"url": f"image-{number}"}}
+
+        text = {"type": "text", "text": "caption"}
+        history = [
+            {"role": "user", "content": [image(0), text, image(1)]},
+            {"role": "assistant", "content": "ack"},
+            {"role": "tool", "content": [image(2)], "tool_call_id": "tool-1"},
+            {"role": "user", "content": [image(3), image(4), image(5)]},
+        ]
+        history[0]["content"][0]["_no_save"] = True
+        original = deepcopy(history)
+        for platform, current, quoted, expected in (
+            ("qq_official", 0, 0, [2, 3, 4, 5]),
+            ("qq_official_webhook", 1, 0, [3, 4, 5]),
+            ("telegram", 1, 2, [5]),
+            ("telegram", 4, 0, []),
+            ("qq_official", 5, 0, []),
+            ("webchat", 0, 0, list(range(6))),
+        ):
+            with self.subTest(platform=platform, current=current, quoted=quoted):
+                event = self.event(platform)
+                images = [f"upload-{i}" for i in range(current)]
+                extras = [ImageURLPart.model_validate(image(6)), image(7)][:quoted]
+                req = ProviderRequest(
+                    prompt="test", contexts=history, image_urls=list(images),
+                    extra_user_content_parts=list(extras),
+                )
+                await self.plugin.filter_command_context(event, req)
+                selected = [
+                    part for m in req.contexts if isinstance(m["content"], list)
+                    for part in m["content"] if part["type"] == "image_url"
+                ]
+                if platform == "webchat":
+                    self.assertEqual(req.contexts, original)
+                else:
+                    self.assertEqual(selected, [image(i) for i in expected])
+                    self.assertEqual(req.contexts[0]["content"][0]["text"], "[历史图片已省略]")
+                    saved = dump_messages(load_messages(req.contexts))
+                    self.assertEqual(len(saved[0]["content"]), 2)
+                self.assertEqual(req.contexts[0]["content"][1], text)
+                self.assertEqual(req.contexts[2]["tool_call_id"], "tool-1")
+                self.assertTrue(req.contexts[2]["content"])
+                self.assertEqual(req.image_urls, images)
+                self.assertEqual(req.extra_user_content_parts, extras)
+                self.assertEqual(len(load_messages(req.contexts)), len(history))
+                self.assertEqual(history, original)
+                before = deepcopy(req.contexts)
+                await self.plugin.filter_command_context(event, req)
+                self.assertEqual(req.contexts, before)
+
     async def test_wait_excludes_streaming_background_and_other_platforms(self):
         for platform, source, stream in (
             ("qq_official", None, True),

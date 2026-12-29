@@ -1,18 +1,14 @@
 """One progress notice per interactive, non-streaming QQ turn."""
 
 import asyncio
-import re
 
 from astrbot.api import logger
-from astrbot.api.event import AstrMessageEvent, ResultContentType
-from astrbot.api.message_components import Plain
+from astrbot.api.event import AstrMessageEvent
 
 from .replies import PLATFORMS
 
 WAIT_SECONDS = 180
 WAIT_NOTICE = "还在处理这个问题，请稍候，不用重复发送。"
-TIMEOUT_NOTICE = "这次回答超时了。请稍后重试，或把问题拆成几步。"
-_TIMEOUT = re.compile(r"timeout|timed out|超时|\b(?:408|504)\b", re.I)
 
 
 async def _notify(event: AstrMessageEvent) -> None:
@@ -42,27 +38,12 @@ class QQWaiting:
         event.set_extra("qbot_wait_started", True)
         self.pending[event] = asyncio.create_task(_notify(event))
 
-    async def finish(self, event: AstrMessageEvent, reason, error) -> None:
+    async def finish(self, event: AstrMessageEvent) -> None:
         task = self.pending.pop(event, None)
         if task is None:
             return
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-        if reason == "error" and _TIMEOUT.search(error or ""):
-            event.set_extra("qbot_timed_out", True)
-
-    @staticmethod
-    def decorate(event: AstrMessageEvent) -> bool:
-        # Replace AstrBot's generated error in place so it is only delivered once.
-        if not event.get_extra("qbot_timed_out"):
-            return False
-        result = event.get_result()
-        if not result or result.result_content_type != ResultContentType.LLM_RESULT:
-            return False
-        event.set_extra("qbot_timed_out", False)
-        result.chain = [Plain(TIMEOUT_NOTICE)]
-        result.use_t2i(False).use_markdown(False)
-        return True
 
     async def close(self) -> None:
         tasks = list(self.pending.values())

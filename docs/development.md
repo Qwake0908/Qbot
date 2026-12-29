@@ -6,6 +6,7 @@
 
 | 想修改的行为 | 入口 |
 | --- | --- |
+| 图片与模型报错 | [images.py](../qbot/context/images.py) 选择本轮携带的历史图片，[errors.py](../qbot/chat/errors.py) 生成简短的错误提示 |
 | 指令与模型上下文 | [qbot/context/](../qbot/context/) 下的 `commands.py` 标记指令并识别引用，`history.py` 过滤原生群历史工具读取的记录 |
 | 指令、菜单和状态页 | [qbot/commands/](../qbot/commands/) 下的 `info.py`、`roles.py`、`users.py` 和 `codex.py` |
 | 谁能操作 | [qbot/permissions.py](../qbot/permissions.py) 统一判断用户等级、平台和会话权限 |
@@ -17,7 +18,7 @@
 | 酒馆与世界书 | [runtime.py](../qbot/tavern/runtime.py) 编排请求，[prompt.py](../qbot/tavern/prompt.py) 统一分配预算，[worldbook.py](../qbot/tavern/worldbook.py) 执行触发与计时规则 |
 | 剧情与记忆 | [指令](../qbot/commands/tavern.py) 和 [stories.py](../qbot/tavern/stories.py) 操作原生对话，[journal.py](../qbot/tavern/journal.py) 管理版本与命名存档，[jobs.py](../qbot/tavern/jobs.py) 管理后台任务 |
 | 角色的素材、存档和技能 | [tools.py](../qbot/roles/tools.py) 读取素材，[state.py](../qbot/roles/state.py) 与 [store.py](../qbot/roles/store.py) 管理存档，[skills.py](../qbot/roles/skills.py) 选择清单 |
-| QQ 回复与群消息投递 | [qbot/qq/](../qbot/qq/) 下的 `policy.py` 判断是否转图，`mathtext.py` 识别公式，`markup.py` 转换 Markdown，`card.py` 调用 Chromium，`card.css` 和 `layout.js` 负责样式与分页，`replies.py` 处理消息，`waiting.py` 处理等待和超时提示，`scenes.py` 恢复群场景 |
+| QQ 回复与群消息投递 | [qbot/qq/](../qbot/qq/) 下的 `policy.py` 判断是否转图，`mathtext.py` 识别公式，`markup.py` 转换 Markdown，`card.py` 调用 Chromium，`card.css` 和 `layout.js` 负责样式与分页，`replies.py` 处理消息，`waiting.py` 处理等待提示，`scenes.py` 恢复群场景 |
 
 [roles/](../roles/) 存放随插件公开分发的角色卡，和 [qbot/roles/](../qbot/roles/) 中的 Python 代码分开管理。要调整助手的表达风格，直接看 [助手提示词](../roles/assistant/prompts/)。私有角色安装与公开导出见[角色指南](roles.md)。
 
@@ -33,6 +34,12 @@
 请求阶段再次核对权限、选角、原生对话和记忆版本。同一事件中内容和版本都不变的重试可复用检索结果。写作指导和世界书按位置进入系统提示，或以 `_no_save` 临时消息插入 `req.contexts`。重试先撤销上次插入。压缩、分支和读档都保留原始对话。持久数据的边界见[保存与恢复](tavern.md#保存位置与恢复)。
 
 升级宿主时复测指令、等待钩子、原生历史读取和模型请求钩子的先后顺序。停用插件或回滚到不支持 V3 的版本前，先在使用过 V3 的会话切回助手并确认当前对话。旧版不会识别新绑定，AstrBot 本身仍会保留选中的历史。
+
+### 聊天图片与错误提示
+
+[图片数量与提示规则](commands.md#聊天图片与错误提示)适用于 QQ 和 Telegram。AstrBot 在请求钩子结束后才追加本轮消息。Qbot 从 `image_urls` 和 `extra_user_content_parts` 统计本轮图片，按时间倒序在 `contexts` 中分配余量，保留消息顺序、工具调用关联和临时标记。AstrBot 保存模型对话时可能会沿用省略标记。
+
+等待和请求钩子为事件设置 `persona_custom_error_message`，避免 AstrBot 选择人设时重置默认提示。结束钩子按失败原因选择文案，保留原始诊断。升级 AstrBot 后运行 `test_reply_hooks.py`，核对追加本轮消息的时机，以及 [present_turn](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.5/astrbot/core/agent_output.py) 对流式和普通失败回执的处理。
 
 ### 清空上下文
 

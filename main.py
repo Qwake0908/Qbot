@@ -12,6 +12,7 @@ from astrbot.api.star import Context, Star, StarTools
 
 from .qbot.chat.attachments import DeliveryTool, adapt_delivery, stage_reply
 from .qbot.chat.effort import ChatEffort
+from .qbot.chat.errors import decorate_error, prepare_error_reply, set_error_reply
 from .qbot.chat.magpie import adapt_magpie, image_preference, use_originals
 from .qbot.chat.models import handle_model
 from .qbot.chat.tasks import PrivateTaskTool
@@ -23,6 +24,7 @@ from .qbot.commands.tavern import ALIASES, handle_tavern
 from .qbot.commands.users import handle_command
 from .qbot.context.commands import CommandIndex
 from .qbot.context.history import wrap_history
+from .qbot.context.images import limit_history_images
 from .qbot.permissions import Permissions
 from .qbot.qq.policy import GUIDE
 from .qbot.qq.replies import PLATFORMS, QQReplies
@@ -36,6 +38,9 @@ from .qbot.roles.state import attach_state, clear_saved_data
 from .qbot.roles.tools import RoleRequest, role_tools
 from .qbot.tavern.prompt import clear_inserts
 from .qbot.tavern.runtime import Tavern
+
+
+CHAT_PLATFORMS = (*PLATFORMS, "telegram")
 
 
 def _plain_reply(event: AstrMessageEvent, text: str) -> MessageEventResult:
@@ -85,7 +90,10 @@ class QbotPlugin(Star):
 
     @filter.on_llm_request(priority=-105)
     async def filter_command_context(self, event: AstrMessageEvent, req: ProviderRequest) -> None:
-        """Keep role restrictions and filter only tools available to this request."""
+        """Apply per-request limits after role and quote preparation."""
+        if event.get_platform_name() in CHAT_PLATFORMS:
+            prepare_error_reply(event)
+            limit_history_images(req)
         model = await image_preference(self, event, req)
         adapt_magpie(req, self.web, image_model=model)
         adapt_delivery(req, self.web, self._format_message)
@@ -421,6 +429,8 @@ class QbotPlugin(Star):
     @filter.on_waiting_llm_request()
     async def prepare_qq_reply(self, event: AstrMessageEvent) -> None:
         """Select the conversation, skills and provider before AstrBot reads history."""
+        if event.get_platform_name() in CHAT_PLATFORMS:
+            prepare_error_reply(event)
         try:
             async with self.roles.lock(event):
                 role = await self._persona(event)
@@ -476,15 +486,15 @@ class QbotPlugin(Star):
 
     @filter.on_agent_done()
     async def finish_qq_wait(self, event: AstrMessageEvent, run_context, response) -> None:
-        await self.qq_waiting.finish(
-            event, run_context.run_end_reason, run_context.run_error
-        )
+        if run_context.run_end_reason == "error" and event.get_platform_name() in CHAT_PLATFORMS:
+            set_error_reply(event, run_context.run_error)
+        await self.qq_waiting.finish(event)
         await self.tavern.finish(event, run_context, response)
 
     @filter.on_decorating_result(priority=-100)
     async def format_qq_reply(self, event: AstrMessageEvent) -> None:
         """Keep ordinary QQ replies short and render long Markdown locally."""
-        if self.qq_waiting.decorate(event):
+        if decorate_error(event):
             return
         result = event.get_result()
         if event.get_platform_name() in PLATFORMS:
