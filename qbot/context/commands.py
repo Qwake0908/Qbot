@@ -51,7 +51,7 @@ def is_command(text: str, names: set[str]) -> bool:
     text = text.strip()
     if not text:
         return False
-    return text.split(maxsplit=1)[0] in names or is_menu(text)
+    return bool(re.match(r"^@记住\s*[:：]", text)) or text.split(maxsplit=1)[0] in names or is_menu(text)
 
 
 def is_menu(text: str) -> bool:

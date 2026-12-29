@@ -1,43 +1,21 @@
 """Read one validated local or bundled role without merging its files."""
 
-import os
 import re
-import stat
 import tomllib
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..tavern.cards import FILENAME, MAX_BYTES, SPEC, Card, parse_card
+from ..tavern.library import Profile, read_profile
 from .access import Audience, Rule, parse_access
 from .access import valid_name as _valid_name
+from .files import _directory, _read
 
 _MAX_CONTENT_BYTES = 1024 * 1024
 _MAX_MODULES = 16
 ZHIHU = "mcp__magpie_hub__qbot_zhihu__"
 _DIRECT = "mcp__zhihu__"
-
-
-@contextmanager
-def _directory(name: str | Path, parent: int | None = None):
-    # Keep the directory open so a concurrent rename cannot redirect a read.
-    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-    try:
-        yield fd
-    finally:
-        os.close(fd)
-
-
-def _read(directory: int, name: str, limit: int) -> bytes:
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-    with os.fdopen(os.open(name, flags, dir_fd=directory), "rb") as source:
-        info = os.fstat(source.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise ValueError("Expected a regular file with one link")
-        data = source.read(limit + 1)
-    if len(data) > limit or b"\x00" in data:
-        raise ValueError("Invalid profile data")
-    return data
 
 
 @dataclass(frozen=True)
@@ -54,6 +32,7 @@ class Persona:
     display_name: str = ""
     role_state: bool = False
     tavern: Card | None = field(default=None, repr=False)
+    profile: Profile = field(default=Profile(), repr=False)
 
     def allows_tool(self, name: str) -> bool:
         # Keep the same role grants and exclusions across both Zhihu transports.
@@ -248,9 +227,10 @@ def _load_card(root: Path, base: int, role_id: str, config: dict) -> Persona | N
     features = settings("features")
     tools = settings("tools")
     model = settings("model")
-    tavern = parse_card(prompts[FILENAME]) if FILENAME in prompts else None
+    tavern = parse_card(prompts[FILENAME], advanced=True) if FILENAME in prompts else None
     return Persona(
         tavern=tavern,
+        profile=read_profile(base, role_id) if tavern else Profile(),
         prompt="" if tavern else "\n\n".join(
             data.decode("utf-8-sig").strip() for data in prompts.values()
         ),
@@ -340,8 +320,8 @@ def visible_roles(data_dir: Path, audience: Audience) -> list[str]:
             role = _find_card(data_dir, base, _BUNDLED, role_id, config)
             if role is not None:
                 label = role_label(role)
-                if role.tavern and role.tavern.greetings:
-                    label += f" · {len(role.tavern.greetings)} 个开场"
+                if role.tavern and (options := role.tavern.openings(bool(audience.group))):
+                    label += f" · {len(options)} 个开场"
                 entries.append(label)
         return entries
 

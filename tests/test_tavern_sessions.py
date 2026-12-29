@@ -18,7 +18,7 @@ from scripts.import_v3 import import_cards
 
 
 @unittest.skipUnless(importlib.util.find_spec("astrbot"), "Requires AstrBot")
-class TavernSessionTest(unittest.IsolatedAsyncioTestCase):
+class TavernFixture(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, ASTRBOT_ROOT=str(self.root)))
@@ -132,6 +132,20 @@ class TavernSessionTest(unittest.IsolatedAsyncioTestCase):
         await self.plugin.inject_persona(event, req)
         return req
 
+    async def command(self, text, **kw):
+        event = self.event(text, **kw)
+        response = await self.plugin.tavern_command(event)
+        return response.chain[0].text
+
+    async def append(self, *lines):
+        current = await self.current()
+        history = json.loads(current.history)
+        for index, text in enumerate(lines):
+            history.append({"role": "assistant" if index % 2 else "user", "content": text})
+        await self.manager.update_conversation(self.origin, current.cid, history=history)
+
+
+class TavernSessionTest(TavernFixture):
     async def test_open_resume_restore_assistant_and_ephemeral_lore(self):
         menu = (await self.plugin.list_roles(self.event("角色列表"))).chain[0].text
         self.assertIn("ferry · 2 个开场", menu)

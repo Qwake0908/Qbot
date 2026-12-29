@@ -51,7 +51,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
             {
                 "帮助", "状态", "权限", "高级用户列表", "添加高级用户", "移除高级用户",
                 "切换角色", "角色列表", "当前角色", "codex", "effort", "model", "长图样式", "生图模型",
-                "reset",
+                "reset", "酒馆",
             },
         )
 
@@ -1075,6 +1075,8 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_pipeline_sends_one_reply_without_agent_fallback(self):
         from types import SimpleNamespace
+        from astrbot.builtin_stars.astrbot.main import Main
+        from astrbot.core.star.star_handler import star_handlers_registry
         from astrbot.core.config.default import DEFAULT_CONFIG
         from astrbot.core.pipeline.process_stage.stage import (
             ProcessStage,
@@ -1098,6 +1100,15 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         scheduler = PipelineScheduler(context)
         scheduler.stages = [process, respond]
         metadata = SimpleNamespace(plugin_id="demo", name="demo", display_name="Qbot")
+        # The isolated runner has no plugin loader to bind the built-in reply hook.
+        builtin = Main.__new__(Main)
+        builtin.group_chat_context = None
+        hook = next(
+            h for h in star_handlers_registry.get_handlers_by_module_name(Main.__module__)
+            if h.handler_name == "after_message_sent"
+        )
+        callback = AsyncMock(wraps=builtin.after_message_sent)
+        self.enterContext(patch.object(hook, "handler", callback))
         self.image_setup()
         for name, expected in (
             ("权限", "管理员"), ("帮助", "/状态"), ("状态", "知乎热榜"), ("生图模型", "GPT Image 2 ✓"),
@@ -1112,7 +1123,9 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
             ):
                 await scheduler._process_stages(event)
             event.send.assert_awaited_once()
+            callback.assert_awaited_with(event)
             self.assertIn(expected, event.send.await_args.args[0].get_plain_text())
+        self.assertEqual(callback.await_count, 4)
         process.agent_sub_stage.process.assert_not_called()
 
     async def test_newer_config_is_not_overwritten(self):

@@ -19,6 +19,7 @@ from .qbot.chat.web import PublicWeb
 from .qbot.commands import roles
 from .qbot.commands.codex import handle_codex
 from .qbot.commands.info import help_text, image_model_text, status_text
+from .qbot.commands.tavern import ALIASES, handle_tavern
 from .qbot.commands.users import handle_command
 from .qbot.context.commands import CommandIndex
 from .qbot.context.history import wrap_history
@@ -27,12 +28,14 @@ from .qbot.qq.policy import GUIDE
 from .qbot.qq.replies import PLATFORMS, QQReplies
 from .qbot.qq.scenes import QQGroupScenes
 from .qbot.qq.waiting import QQWaiting
-from .qbot.roles.conversations import RoleChats, card_prompt, speaker
+from .qbot.roles.conversations import RoleChats
 from .qbot.roles.persona import Persona, resolve_role, role_label
 from .qbot.roles.sessions import RoleSessions
 from .qbot.roles.skills import select_skills
 from .qbot.roles.state import attach_state, clear_saved_data
 from .qbot.roles.tools import RoleRequest, role_tools
+from .qbot.tavern.prompt import clear_inserts
+from .qbot.tavern.runtime import Tavern
 
 
 def _plain_reply(event: AstrMessageEvent, text: str) -> MessageEventResult:
@@ -48,6 +51,7 @@ class QbotPlugin(Star):
         self.effort = ChatEffort(self, self.permissions)
         self.roles = RoleSessions(self, self.permissions)
         self.chats = RoleChats(self)
+        self.tavern = Tavern(self)
         self._personas: WeakKeyDictionary[AstrMessageEvent, Persona | None] = (
             WeakKeyDictionary()
         )
@@ -57,6 +61,7 @@ class QbotPlugin(Star):
         self.scenes = QQGroupScenes(self, self.config.get("excluded_qq_groups", []))
 
     async def terminate(self) -> None:
+        await self.tavern.jobs.close()
         await self.qq_waiting.close()
         await self.qq_replies.renderer.close()
 
@@ -272,6 +277,22 @@ class QbotPlugin(Star):
         text = await roles.list_roles(event, self)
         return _plain_reply(event, text)
 
+    @filter.command("酒馆", alias=ALIASES)
+    async def tavern_command(self, event: AstrMessageEvent) -> MessageEventResult:
+        """管理本局剧情、记忆、预设和资料。"""
+        event.should_call_llm(True)
+        return _plain_reply(event, await handle_tavern(event, self))
+
+    @filter.regex(r"^@记住\s*[:：]")
+    async def inline_memory(self, event: AstrMessageEvent) -> MessageEventResult | None:
+        """在酒馆对话中显式添加一条记忆。"""
+        if not self.permissions.can_manage_tavern(event):
+            return None
+        role = await self._persona(event)
+        if not role or not role.tavern:
+            return None
+        return await self.tavern_command(event)
+
     @filter.command("当前角色")
     async def current_role(self, event: AstrMessageEvent) -> MessageEventResult:
         """查看本次实际生效的角色。"""
@@ -346,6 +367,7 @@ class QbotPlugin(Star):
     ) -> None:
         """Apply the deployment's role without replacing framework instructions."""
         clear_saved_data(req)
+        clear_inserts(req)
         previous = getattr(req, "_qbot_prompt", "")
         if previous:
             req.system_prompt = (req.system_prompt or "").replace(previous, "", 1)
@@ -360,22 +382,7 @@ class QbotPlugin(Star):
                 return
             prompt = role.prompt
             if role.tavern:
-                prompt = await asyncio.to_thread(
-                    card_prompt, role.tavern, req.conversation.history,
-                    req.prompt or "", speaker(event),
-                )
-                # A queued request can outlive its authorization or card revision.
-                audience = self.permissions.audience(event)
-                current_role = await asyncio.to_thread(
-                    resolve_role, self.data_dir, await self.roles.selected(event),
-                    audience=audience, strict=True,
-                )
-                if (
-                    current_role != role or audience != self.permissions.audience(event)
-                    or not await self.chats.matches(event, role, req.conversation)
-                ):
-                    event.stop_event()
-                    return
+                prompt = await self.tavern.prepare(event, role, req)
         except Exception as exc:
             event.stop_event()
             self.logger.error("Qbot 无法确认角色上下文，已停止请求（%s）。", type(exc).__name__)
@@ -416,6 +423,7 @@ class QbotPlugin(Star):
             async with self.roles.lock(event):
                 role = await self._persona(event)
                 await self.chats.route(event, role)
+                await self.tavern.before_history(event, role)
         except Exception as exc:
             event.stop_event()
             self.logger.error("Qbot 无法隔离角色对话，已停止请求（%s）。", type(exc).__name__)
@@ -469,6 +477,7 @@ class QbotPlugin(Star):
         await self.qq_waiting.finish(
             event, run_context.run_end_reason, run_context.run_error
         )
+        await self.tavern.finish(event, run_context, response)
 
     @filter.on_decorating_result(priority=-100)
     async def format_qq_reply(self, event: AstrMessageEvent) -> None:

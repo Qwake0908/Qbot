@@ -1,7 +1,7 @@
 name: astrbot_plugin_qbot
 display_name: Qbot
-desc: QQ 和 Telegram 共用 V3 角色卡、世界书与独立对话，支持角色存档、权限管理和 QQ 长图。
+desc: QQ 和 Telegram 共用角色卡、预设和资料，独立保存剧情和记忆，支持权限管理与 QQ 长图。
 author: Qwake0908
-version: "0.25.0"
+version: "0.26.0"
 astrbot_version: ">=4.30.5,<5"
 repo: https://github.com/Qwake0908/Qbot

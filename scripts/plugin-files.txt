@@ -17,6 +17,7 @@ qbot/commands/__init__.py
 qbot/commands/codex.py
 qbot/commands/info.py
 qbot/commands/roles.py
+qbot/commands/tavern.py
 qbot/commands/users.py
 qbot/context/__init__.py
 qbot/context/commands.py
@@ -38,6 +39,7 @@ qbot/qq/waiting.py
 qbot/roles/__init__.py
 qbot/roles/access.py
 qbot/roles/conversations.py
+qbot/roles/files.py
 qbot/roles/persona.py
 qbot/roles/sessions.py
 qbot/roles/skills.py
@@ -46,6 +48,20 @@ qbot/roles/store.py
 qbot/roles/tools.py
 qbot/tavern/__init__.py
 qbot/tavern/cards.py
+qbot/tavern/compression.py
+qbot/tavern/conditions.py
+qbot/tavern/diagnostics.py
+qbot/tavern/jobs.py
+qbot/tavern/journal.py
+qbot/tavern/library.py
+qbot/tavern/memory.py
+qbot/tavern/options.py
+qbot/tavern/prompt.py
+qbot/tavern/reflection.py
+qbot/tavern/retrieval.py
+qbot/tavern/runtime.py
+qbot/tavern/stories.py
+qbot/tavern/vectors.py
 qbot/tavern/worldbook.py
 roles/assistant/prompts/help.md
 roles/assistant/prompts/identity.md

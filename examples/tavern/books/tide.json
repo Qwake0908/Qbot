@@ -1,0 +1,10 @@
+{
+  "scan_depth": 3,
+  "token_budget": 320,
+  "recursive_scanning": true,
+  "entries": [
+    {"id": 1, "keys": ["退潮", "栈桥"], "content": "退潮时可走东侧浮桥。", "position": "after_char", "extensions": {"sticky": 3}},
+    {"id": 2, "keys": ["浮桥"], "content": "浮桥尽头系着一只小艇。", "extensions": {"condition": "潮位 <= 2", "prevent_recursion": true}},
+    {"id": 3, "keys": ["响铃"], "content": "铃响两次才允许登船。", "position": "depth", "depth": 1, "role": "system", "cooldown": 2}
+  ]
+}

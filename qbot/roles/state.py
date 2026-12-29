@@ -11,6 +11,7 @@ from astrbot.api.event import AstrMessageEvent
 from astrbot.api.platform import MessageType
 from astrbot.api.provider import ProviderRequest
 
+from .conversations import story_scope
 from .persona import Persona
 from .sessions import _session_key
 from .store import ConflictError, Record, RoleStore
@@ -61,6 +62,9 @@ def _scopes(event: AstrMessageEvent, role: Persona) -> dict[str, str]:
     private = event.get_message_type() == MessageType.FRIEND_MESSAGE
     if private and event.get_group_id():
         return {}
+    if role.tavern:
+        cid = event.get_extra("_qbot_story")
+        return story_scope(event, role, cid).tools() if cid else {}
     base = [event.get_platform_name(), bot, role.role_id, session]
 
     def digest(*extra):

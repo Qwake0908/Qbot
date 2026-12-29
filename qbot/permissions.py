@@ -173,6 +173,25 @@ class Permissions:
             return role is Role.ADMIN
         return role is not None and role.allows(Action.SWITCH_ROLE_CARD)
 
+    def can_manage_tavern(self, event: AstrMessageEvent, *, admin=False, private=False) -> bool:
+        """Commands change one verified human session, never a programmatic wakeup."""
+        if (
+            not isinstance(event, AstrMessageEvent)
+            or not self.can_switch_role(event)
+            or event.get_extra("_api_key_allow_admin_role") is not None
+            or event.message_obj.type is not event.session.message_type
+            or event.get_platform_id() != event.session.platform_id
+            or (admin and self.role(event) is not Role.ADMIN)
+        ):
+            return False
+        audience = self.audience(event)
+        if audience.user:
+            return event.get_session_id() == event.get_sender_id()
+        return bool(not private and audience.group and (
+            event.get_session_id() == event.get_group_id()
+            or event.get_extra("_session_isolated") is True
+        ))
+
     async def change(self, event: AstrMessageEvent, uid: str, *, add: bool) -> bool:
         """Serialize edits. Return False only for a membership already as requested."""
         async with self._lock:

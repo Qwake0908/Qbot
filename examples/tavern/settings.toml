@@ -1,0 +1,33 @@
+# 仅用于独立试验库，接入已有角色时按需调整 [defaults] 的授权。
+[defaults]
+presets = ["chat", "story"]
+preset = "chat"
+materials = ["writing"]
+style = "plain"
+memory = "manual"
+
+[defaults.budgets]
+total = 8192
+examples = 2048
+books = 1536
+documents = 1024
+memory = 1024
+materials = 512
+summary = 768
+
+[groups]
+port = ["port/tickets.md"]
+
+[styles]
+plain = ["writing/plain", "writing/short"]
+vivid = ["writing/senses", "writing/dialogue"]
+
+[roles.ferry]
+preset = "story"
+books = ["tide"]
+scenes = ["harbor"]
+documents = ["grp:port"]
+memory = "review"
+auto_compact = true
+compact_threshold = 16000
+keep_turns = 2

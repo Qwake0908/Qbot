@@ -41,7 +41,7 @@ def help_text(event: AstrMessageEvent, permissions: Permissions) -> str:
         lines.append("/长图样式 [名称或默认]" if editable else "/长图样式")
     lines.append("/生图模型 [序号或名称]" if editable else "/生图模型")
     if permissions.can_switch_role(event):
-        lines.append("/切换角色 标识或默认")
+        lines.append("/切换角色  /酒馆")
     if editable:
         lines.extend(["/model 模型", "/effort 思考等级"])
     if rank.allows(Action.CONFIGURE_BOT):

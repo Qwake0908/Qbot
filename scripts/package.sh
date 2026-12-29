@@ -6,7 +6,18 @@ cd "$(dirname "$0")/.."
 
 fail() { printf '%s\n' "$1" >&2; exit 1; }
 tag=${1:-}
-[[ $# == 1 && $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail '请运行 bash scripts/package.sh vX.Y.Z'
+package=astrbot_plugin_qbot
+prefix=""
+list=scripts/plugin-files.txt
+if [[ $# == 2 && $2 == --importer ]]; then
+    package=qbot-import-v3
+    prefix="$package/"
+    list=scripts/importer-files.txt
+    unset QBOT_FONT_DIR
+elif [[ $# != 1 ]]; then
+    fail '请运行 bash scripts/package.sh vX.Y.Z [--importer]'
+fi
+[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail '请指定版本标签 vX.Y.Z'
 
 ref="refs/tags/$tag"
 [[ $(git cat-file -t "$ref") == tag ]] || fail "需要附注标签 $tag"
@@ -14,10 +25,10 @@ commit=$(git rev-parse --verify "$ref^{commit}")
 version=$(git show "$commit:metadata.yaml" | sed -nE 's/^version: *"([0-9.]+)" *$/\1/p')
 [[ v$version == "$tag" ]] || fail '标签与 metadata.yaml 中的版本不一致'
 
-[[ $(git ls-tree "$commit" -- scripts/plugin-files.txt) == "100644 blob "* ]] ||
+[[ $(git ls-tree "$commit" -- "$list") == "100644 blob "* ]] ||
     fail '打包清单缺失或类型错误'
 # Bash 会丢弃 NUL，先将它替换成文件名中禁止的字符。
-manifest=$(git cat-file blob "$commit:scripts/plugin-files.txt" | tr '\0' '?')
+manifest=$(git cat-file blob "$commit:$list" | tr '\0' '?')
 mapfile -t files <<< "$manifest"
 
 root_file='^(LICENSE|metadata\.yaml|_conf_schema\.json|main\.py)$'
@@ -31,10 +42,26 @@ identifier='[a-z][a-z0-9_-]{0,63}'
 segment='[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}'
 role_file="^roles/$identifier/(role\.toml|prompts/$identifier\.md|resources/($segment/)*$segment\.(txt|md))$"
 
+mandatory=(main.py metadata.yaml LICENSE)
+extra='^qbot/qq/(card\.css|layout\.js)$'
+if [[ $package == qbot-import-v3 ]]; then
+    mandatory=(LICENSE scripts/import_v3.py scripts/install_roles.py)
+    root_file='^LICENSE$'
+    extra='^(scripts/(import_v3|install_roles|card_input|project_input)\.py|docs/(roles|tavern|commands|development)\.md|examples/tavern/(settings\.toml|(books|materials|presets|scenes|documents/port)/[a-z_-]+\.(json|md)))$'
+    # The built-in assistant is approved by the tagged plugin manifest.
+    approved=$(git cat-file blob "$commit:scripts/plugin-files.txt" | tr '\0' '?')
+    while IFS= read -r file; do
+        if [[ $file == roles/assistant/* ]]; then
+            files+=("$file")
+        fi
+    done <<< "$approved"
+    role_file="^roles/assistant/(role\.toml|prompts/$identifier\.md)$"
+    [[ $manifest != *"roles/assistant/"* ]] || fail '内置角色由插件清单提供'
+fi
 declare -A seen=()
 for file in "${files[@]}"; do
     [[ $file =~ $root_file || $file =~ $python_file || $file =~ $role_file ||
-        $file == qbot/qq/card.css || $file == qbot/qq/layout.js ]] ||
+        $file =~ $extra ]] ||
         fail "不支持的插件文件名 $file"
     [[ ! ${seen[$file]+yes} ]] || fail "打包清单重复列出 $file"
     seen[$file]=1
@@ -42,7 +69,7 @@ for file in "${files[@]}"; do
     [[ $(git --literal-pathspecs ls-tree "$commit" -- "$file") == "100644 blob "*$'\t'"$file" ]] ||
         fail "清单文件缺失或类型错误 $file"
 done
-for required in main.py metadata.yaml LICENSE; do
+for required in "${mandatory[@]}"; do
     [[ ${seen[$required]+yes} ]] || fail "打包清单缺少 $required"
 done
 
@@ -50,11 +77,11 @@ directory="dist/$tag"
 if [[ -n ${QBOT_FONT_DIR:-} ]]; then
     directory="$directory/with-fonts"
 fi
-out="$directory/astrbot_plugin_qbot.zip"
+out="$directory/$package.zip"
 mkdir -p "$directory"
 tmp=$(mktemp "dist/$tag/.package.XXXXXXXX")
 trap 'rm -f -- "$tmp"' EXIT
-TZ=UTC git --literal-pathspecs archive --format=zip "$commit" -- "${files[@]}" > "$tmp"
+TZ=UTC git --literal-pathspecs archive --format=zip --prefix="$prefix" "$commit" -- "${files[@]}" > "$tmp"
 if [[ -n ${QBOT_FONT_DIR:-} ]]; then
     # Read the checksums from the same tag. Only the three approved binaries may enter.
     python3 -I - "$tmp" "$commit" "$QBOT_FONT_DIR" <<'PY'

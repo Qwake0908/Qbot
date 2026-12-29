@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -57,6 +58,47 @@ class PackageTest(unittest.TestCase):
         return subprocess.run(
             ["bash", "scripts/package.sh", tag], cwd=self.root, capture_output=True
         )
+
+    def test_standalone_importer_uses_only_tagged_files_and_standard_library(self):
+        source = Path(__file__).resolve().parents[1]
+        manifest = "scripts/importer-files.txt"
+        files = (source / manifest).read_text().splitlines()
+        assistant = [
+            name for name in (source / "scripts/plugin-files.txt").read_text().splitlines()
+            if name.startswith("roles/assistant/")
+        ]
+        for name in [manifest, *files, *assistant]:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(source / name, path)
+        (self.root / "examples/tavern/presets/unlisted.md").write_text("excluded")
+        self.tag_with_files(*assistant)
+        (self.root / "scripts/card_input.py").write_text("not in selected version")
+        (self.root / manifest).write_text("unlisted")
+        result = subprocess.run(
+            ["bash", "scripts/package.sh", "v1.0.0", "--importer"],
+            cwd=self.root, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with zipfile.ZipFile(self.root / "dist/v1.0.0/qbot-import-v3.zip") as z:
+            self.assertCountEqual(
+                [path for path in z.namelist() if not path.endswith("/")],
+                ["qbot-import-v3/" + name for name in files + assistant],
+            )
+            z.extractall(self.root / "out")
+        importer = self.root / "out/qbot-import-v3"
+        data = self.root / "private"
+        data.mkdir()
+        card = self.root / "ferry.txt"
+        card.write_text("一位渡船讲解员。")
+        result = subprocess.run(
+            [sys.executable, "-B", "-I", "-S", "scripts/import_v3.py", str(data), str(card),
+             "--tavern", "examples/tavern", "--apply"],
+            cwd=importer, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((data / "library/roles/ferry/card.v3.json").is_file())
+        self.assertTrue((data / "library/tavern/books/tide.json").is_file())
 
     def test_build_uses_tagged_files_and_manifest(self):
         self.git("tag", "-a", "v1.0.0", "-m", "release")

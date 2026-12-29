@@ -63,33 +63,53 @@ def _file_info(path: Path) -> os.stat_result:
     return info
 
 
+@contextmanager
+def database(path: Path, *, readonly=False):
+    """Open a pinned private file. Read-only callers never bootstrap a missing DB."""
+    path = path.absolute()
+    if path.parent.resolve() != path.parent:
+        raise ValueError("Invalid database directory")
+    if readonly:
+        try:
+            before = _file_info(path)
+        except FileNotFoundError:
+            yield None
+            return
+        if stat.S_IMODE(before.st_mode) != 0o600:
+            raise ValueError("Unsafe database mode")
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
+            if not os.path.samestat(before, _file_info(path)):
+                raise ValueError("Database file changed during open")
+            yield db
+        return
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Never open and close an existing DB outside SQLite: doing so can drop
+    # POSIX locks held by another connection in the same process.
+    try:
+        fd = os.open(
+            path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600
+        )
+    except FileExistsError:
+        pass
+    else:
+        os.close(fd)
+    before = _file_info(path)
+    if stat.S_IMODE(before.st_mode) != 0o600:
+        os.chmod(path, 0o600, follow_symlinks=False)
+    uri = path.as_uri() + "?mode=rw"
+    with closing(sqlite3.connect(uri, uri=True, timeout=5)) as db, db:
+        if not os.path.samestat(before, _file_info(path)):
+            raise ValueError("Database file changed during open")
+        yield db
+
+
 class RoleStore:
     def __init__(self, path: Path) -> None:
         self.path = path
 
     @contextmanager
     def _connect(self):
-        path = self.path.absolute()
-        if path.parent.resolve() != path.parent:
-            raise ValueError("Invalid database directory")
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        # Never open and close an existing DB outside SQLite: doing so can drop
-        # POSIX locks held by another connection in the same process.
-        try:
-            fd = os.open(
-                path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600
-            )
-        except FileExistsError:
-            pass
-        else:
-            os.close(fd)
-        before = _file_info(path)
-        if stat.S_IMODE(before.st_mode) != 0o600:
-            os.chmod(path, 0o600, follow_symlinks=False)
-        uri = path.as_uri() + "?mode=rw"
-        with closing(sqlite3.connect(uri, uri=True, timeout=5)) as db, db:
-            if not os.path.samestat(before, _file_info(path)):
-                raise ValueError("Database file changed during open")
+        with database(self.path) as db:
             db.execute(_SCHEMA)
             db.execute("CREATE INDEX IF NOT EXISTS recent ON records(namespace, seq)")
             yield db

@@ -1,0 +1,16 @@
+{
+  "entries": [
+    {"id": "plain", "dimension": "wording", "content": "尽量用具体名词和动词表达，少用抽象评价。"},
+    {"id": "senses", "dimension": "wording", "content": "从人物所在的位置选一处能听见或触到的细节。"},
+    {"id": "short", "dimension": "dialogue", "content": "让每句对白聚焦一件事，适当留白。"},
+    {"id": "dialogue", "dimension": "dialogue", "content": "让说话人的措辞和停顿体现其意图，少用旁白解释潜台词。"},
+    {"id": "rain", "keys": ["下雨", "雨声", "雨伞"], "secondary": ["屋檐", "窗"], "dimension": "weather", "content": "用雨声对脚步和说话的影响交代雨势。"},
+    {"id": "noise", "keys": ["响铃", "喧闹", "广播"], "dimension": "sound", "content": "写清声源的远近和人物听漏了哪些字。"},
+    {"id": "doubt", "keys": ["犹豫", "怀疑", "拿不定"], "dimension": "emotion", "content": "让一个迟迟未做完的动作表现犹豫。"},
+    {"id": "rush", "keys": ["追赶", "赶紧", "快走"], "dimension": "pace", "content": "紧迫时缩短句子，沿人物行动顺序写出障碍。"},
+    {"id": "slow", "keys": ["等待", "慢慢", "安静"], "dimension": "pace", "content": "借周遭一处渐变的细节表现时间流逝。"},
+    {"id": "reason", "keys": ["线索", "推测", "证据"], "dimension": "reasoning", "content": "分开叙述可见证据和角色据此提出的猜想。"},
+    {"id": "crowd", "keys": ["人群", "大家", "几个人"], "dimension": "cast", "content": "通过朝向和称呼交代对话对象，让每次发言都有明确归属。"},
+    {"id": "recall", "keys": ["记得", "想起", "上次"], "dimension": "recall", "content": "由眼前事物引出确有依据的回忆，再回到当前话题。"}
+  ]
+}

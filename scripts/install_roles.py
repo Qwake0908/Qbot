@@ -7,7 +7,7 @@ import hashlib
 import os
 import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 if __name__ == "__main__":
@@ -24,11 +24,13 @@ from qbot.roles.persona import (
     read_resource,
     resolve_role,
 )
+from qbot.tavern.library import copy_assets
 
 STAMP = ".qbot-library"
 
 
-def snapshot(source, output):
+def snapshot(source, output, *, include_assets=True):
+    v3 = set()
     with _directory(source) as root:
         read_config(root)
         for name, limit in (("config.toml", 16384), ("access.toml", 65536)):
@@ -46,6 +48,8 @@ def snapshot(source, output):
                 with _directory(role_id, roles) as folder:
                     target = output / "roles" / role_id
                     card, prompts = read_card(folder, role_id)
+                    if "format" in card:
+                        v3.add(role_id)
                     target.mkdir(parents=True)
                     if "modules" in card:
                         (target / "prompts").mkdir()
@@ -59,6 +63,16 @@ def snapshot(source, output):
                         dest.parent.mkdir(parents=True, exist_ok=True)
                         dest.write_bytes(read_resource(folder, path))
                 resolve_role(output.parent, role_id)
+        if include_assets:
+            with ExitStack() as stack:
+                try:
+                    folder = stack.enter_context(_directory("tavern", root))
+                except FileNotFoundError:
+                    pass
+                else:
+                    copy_assets(folder, output / "tavern", v3)
+                    for role_id in v3:
+                        resolve_role(output.parent, role_id)
     resolve_role(output.parent)
 
 

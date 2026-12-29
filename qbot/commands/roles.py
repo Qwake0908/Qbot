@@ -39,6 +39,8 @@ async def list_roles(event: AstrMessageEvent, plugin: QbotPlugin) -> str:
     if not labels:
         return "当前会话暂无可用角色。"
     hint = "\n/切换角色 标识 [开场编号]" if plugin.permissions.can_switch_role(event) else ""
+    if hint:
+        hint += "\n/酒馆 查看剧情、预设与记忆"
     pages = [""]
     for label in labels:
         if len(pages[-1]) + len(label) + len(hint) > 170:
@@ -66,10 +68,9 @@ async def switch_role(event: AstrMessageEvent, plugin: QbotPlugin) -> str:
             strict=True,
         )
         plugin._check_provider(role)
-        if opening is not None and (
-            not role.tavern or not 1 <= opening <= len(role.tavern.greetings)
-        ):
-            raise InvalidOpening(len(role.tavern.greetings) if role.tavern else 0)
+        count = len(role.tavern.openings(bool(event.get_group_id()))) if role.tavern else 0
+        if opening is not None and not 1 <= opening <= count:
+            raise InvalidOpening(count)
         return role
 
     async def activate(role: Persona, save: SaveSelection) -> str:

@@ -39,6 +39,11 @@ class RoleRequest:
             event
         ):
             raise PermissionError
+        if current.tavern:
+            chats = self.sessions.star.chats
+            cid = chats.prepared(event)
+            if cid != event.get_extra("_qbot_story") or not await chats.current(event, current, cid):
+                raise PermissionError
         return event
 
 

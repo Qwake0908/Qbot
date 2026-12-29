@@ -13,7 +13,9 @@
 | 搜索、统计与图片发送 | [magpie.py](../qbot/chat/magpie.py) 适配 MCP，[image_models.py](../qbot/chat/image_models.py) 处理会话的生图偏好，[pictures.py](../qbot/chat/pictures.py) 核验图片并管理临时文件。部署见 [Magpie 工具](magpie.md) |
 | 公网下载与附件 | [web.py](../qbot/chat/web.py) 校验地址和切换线路，[pages.py](../qbot/chat/pages.py) 提取正文，[attachments.py](../qbot/chat/attachments.py) 预取附件并调用原生发送工具 |
 | 角色的加载与可见性 | [qbot/roles/](../qbot/roles/) 下的 `persona.py` 解析角色卡，`access.py` 校验规则，`sessions.py` 保存选择 |
-| V3 文本卡与独立对话 | [import_v3.py](../scripts/import_v3.py) 增量导入，[cards.py](../qbot/tavern/cards.py) 解析字段，[worldbook.py](../qbot/tavern/worldbook.py) 组装本轮提示，[conversations.py](../qbot/roles/conversations.py) 关联 AstrBot 对话 |
+| 角色与资料导入 | [import_v3.py](../scripts/import_v3.py) 负责预览与安装，[card_input.py](../scripts/card_input.py) 提取文本，[project_input.py](../scripts/project_input.py) 校验资料 ZIP，[library.py](../qbot/tavern/library.py) 限制授权范围 |
+| 酒馆与世界书 | [runtime.py](../qbot/tavern/runtime.py) 编排请求，[prompt.py](../qbot/tavern/prompt.py) 统一分配预算，[worldbook.py](../qbot/tavern/worldbook.py) 执行触发与计时规则 |
+| 剧情与记忆 | [指令](../qbot/commands/tavern.py) 和 [stories.py](../qbot/tavern/stories.py) 操作原生对话，[journal.py](../qbot/tavern/journal.py) 管理版本与命名存档，[jobs.py](../qbot/tavern/jobs.py) 管理后台任务 |
 | 角色的素材、存档和技能 | [tools.py](../qbot/roles/tools.py) 读取素材，[state.py](../qbot/roles/state.py) 与 [store.py](../qbot/roles/store.py) 管理存档，[skills.py](../qbot/roles/skills.py) 选择清单 |
 | QQ 回复与群消息投递 | [qbot/qq/](../qbot/qq/) 下的 `policy.py` 判断是否转图，`mathtext.py` 识别公式，`markup.py` 转换 Markdown，`card.py` 调用 Chromium，`card.css` 和 `layout.js` 负责样式与分页，`replies.py` 处理消息，`waiting.py` 处理等待和超时提示，`scenes.py` 恢复群场景 |
 
@@ -26,7 +28,9 @@
 3. AstrBot 组装请求。Qbot 限制私聊定时任务，注入角色提示词、可用工具和存档摘要，再为最终模型选择思考等级。
 4. QQ 回复按角色设置保留文字或转成长图。主动消息在原生发送工具调用前应用同一规则。实际投递由 AstrBot 和 QQ 平台完成。
 
-在 [AstrBot 4.30.5 的等待钩子](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.5/astrbot/core/agent_input.py#L418-L449)中使用 [ConversationManager](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.5/astrbot/core/conversation_mgr.py#L280-L332) 选中对话。角色标识沿用 `role_v1_` 键。使用 V3 后，按 AstrBot 会话来源摘要在 `role_chats_v1_` 中关联角色与对话标识，并保留最近 16 次有消息标识的切换摘要。请求钩子再核对角色、会话归属和对话标识。V3 提示从本轮输入及原生历史计算，不修改 `req.contexts`。
+在 [AstrBot 4.30.5 的等待钩子](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.5/astrbot/core/agent_input.py#L418-L449)中使用 [ConversationManager](https://github.com/AstrBotDevs/AstrBot/blob/v4.30.5/astrbot/core/conversation_mgr.py#L280-L332) 选中对话。角色标识沿用 `role_v1_` 键。`role_chats_v1_` 以会话来源摘要为后缀，按平台、实例、机器人和会话验证归属，保存当前角色、各角色最近对话、剧情名称、撤销目标和近期指令回执。旧绑定在首次路由时补充归属信息。
+
+请求阶段再次核对权限、选角、原生对话和记忆版本。同一事件中内容和版本都不变的重试可复用检索结果。写作指导和世界书按位置进入系统提示，或以 `_no_save` 临时消息插入 `req.contexts`。重试先撤销上次插入。压缩、分支和读档都保留原始对话。持久数据的边界见[保存与恢复](tavern.md#保存位置与恢复)。
 
 升级宿主时复测指令、等待钩子、原生历史读取和模型请求钩子的先后顺序。停用插件或回滚到不支持 V3 的版本前，先在使用过 V3 的会话切回助手并确认当前对话。旧版不会识别新绑定，AstrBot 本身仍会保留选中的历史。
 
@@ -57,7 +61,7 @@ bash scripts/setup.sh
 | --- | --- |
 | 指令和权限 | `test_permissions.py`、`test_effort.py`、`test_private_tasks.py` |
 | 角色和存档 | `test_cards.py`、`test_role_*.py`、`test_resources.py`、`test_state_tools.py` |
-| V3 导入、世界书与原生对话 | `test_tavern.py`、`test_tavern_sessions.py`，后者使用隔离的 AstrBot SQLite 数据库 |
+| 酒馆 | `test_tavern*.py` 覆盖多格式导入、授权、世界书计时与预算、检索降级、记忆、存档、旧数据兼容、撤权和任务重载。原生指令和会话测试使用隔离的 AstrBot SQLite 数据库 |
 | 公网访问与媒体 | `test_public_web.py`、`test_magpie.py`、`test_reply_hooks.py`、`test_illustrations.py` |
 | QQ 消息与长图 | `test_qq_group_scene.py`、`test_reply_*.py`、`test_mathtext.py`、`test_astrbot.py` |
 | 目录与发行包 | `test_package.py`、`test_publish_roles.py`、`test_codex_*.py` |
@@ -71,7 +75,10 @@ bash scripts/setup.sh
 ```sh
 tag=$(git describe --abbrev=0 --match 'v[0-9]*')
 bash scripts/package.sh "$tag"
+bash scripts/package.sh "$tag" --importer
 ```
+
+独立导入包包含标准库脚本、角色校验依赖、公开助手和[虚构资料示例](../examples/tavern/)。请在空目录解压，运行 `python3 scripts/import_v3.py --help`。升级前先停写并备份插件数据、AstrBot 对话与插件 KV。
 
 标准包包含白瓷蓝、朱墨笺、松间手记和公文版。需要一并打包公文字体时，在仓库外准备仿宋_GB2312（`fs.ttf`）、方正小标宋简体（`fz.ttf`）和楷体_GB2312（`kai.ttf`）。使用前核实字体授权，字体不适用本项目的 MIT 许可证。[字库来源及使用说明](https://github.com/DoveOutland/Common-Chinese-office-fonts-font-library-)。
 
