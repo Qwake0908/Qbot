@@ -1,12 +1,13 @@
-"""QQ and Telegram use the same authenticated story, preset and memory commands."""
+"""Authenticated story, preset and memory commands shared by all platforms."""
 
 from __future__ import annotations
 
 import asyncio
 import re
+from dataclasses import replace
 from datetime import datetime
 
-from ..qq.policy import TEXT_LIMIT
+from ..menus import TEXT_LIMIT, Menu
 from ..roles.store import ConflictError
 from ..tavern.memory import (
     LABELS,
@@ -22,6 +23,7 @@ from ..tavern.options import MEMORY, MOUNTS, SELECTORS, SWITCHES, configure, eff
 from ..tavern.stories import StorySession, history_of, label, number
 from ..tavern.vectors import invalidate
 from ..tavern.worldbook import visible_messages
+from .tavern_menus import Page, is_table, memory_guide, story_guide, table, tavern_guide
 
 _STORY = (
     "列表",
@@ -52,23 +54,6 @@ ALIASES = {
     *("剧情" + x for x in _STORY),
     *("酒馆" + x for x in _TOOLS),
 }
-_HELP = [
-    "酒馆 · 当前角色与剧情",
-    "/剧情 列表、新建、切换、分支、回退、存档、读档、撤销、变量、台账、整理",
-    "/预设  /风格  /玩法  /场景",
-    "/世界书  /素材  /文档",
-    "/记住 内容  /记忆 帮助",
-    "/酒馆 详情、诊断、模拟、体检、检索、任务",
-    "长列表在指令末加 第2页",
-]
-_MEMORY_HELP = [
-    "/记住 [事实/经历/关系/计划/目标/线索/场景/推测] 内容",
-    "/记忆 列表、候选、核心、历史、知识页、搜索 词",
-    "/记忆 确认/置顶/取消置顶/归档/恢复/过期/删除 编号",
-    "/记忆 更正 编号 新内容",
-    "/记忆 模式 关闭/手动/审核/自动",
-    "/记忆 提炼 [轮数]",
-]
 
 
 def _parse(text: str):
@@ -115,21 +100,44 @@ def _can_page(section, args):
     return section in ("帮助", "详情", "诊断", "模拟", "体检", "检索", "评估")
 
 
-def _page(lines, page):
+def _page_number(word):
+    return word.startswith("第") and word.endswith("页") and word[1:-1].isdecimal()
+
+
+def _format_args(section, args):
+    plain = False
+    page = 1
+    if args[-1:] == ["文字"]:
+        query = args[:-1]
+        if query and _page_number(query[-1]):
+            query = query[:-1]
+        if is_table(section, query):
+            args.pop()
+            plain = True
+    if args and _page_number(args[-1]) and _can_page(section, args[:-1]):
+        page = number(args.pop()[1:-1], 99999)
+    return plain, page
+
+
+def _page(lines, page, *, structured=False) -> Page:
     pages = [""]
     for line in lines:
         text = line.strip()
         while text:
-            if len(pages[-1]) + min(len(text), 170) + 1 > TEXT_LIMIT - 20:
+            if (
+                len(pages[-1]) + min(len(text), 170) + 1 > TEXT_LIMIT - 20
+                or structured and pages[-1].count("\n") >= 15
+            ):
                 pages.append("")
             room = TEXT_LIMIT - 21 - len(pages[-1])
             pages[-1] = (pages[-1] + "\n" + text[:room]).strip()
             text = text[room:]
     if page > len(pages):
         raise StoryError(f"共 {len(pages)} 页。")
-    return (pages[page - 1] or "暂无记录。") + (
-        f"\n第{page}/{len(pages)}页" if len(pages) > 1 else ""
-    )
+    content = pages[page - 1]
+    text = (content or "暂无记录。") + (f"\n第{page}/{len(pages)}页" if len(pages) > 1 else "")
+    start = sum(p.count("\n") + 1 for p in pages[:page - 1])
+    return Page(text, content.splitlines(), start, page, len(pages))
 
 
 def _args(args, low, high=None):
@@ -149,8 +157,6 @@ async def _memory(s, action, args):
     data, profile = s.data, s.role.profile
     notes = latest(data.notes)
     detail = not s.event.get_group_id()
-    if action == "帮助":
-        return _MEMORY_HELP
     if profile.memory == "off":
         raise StoryError("此角色未启用记忆。")
     if action == "模式":
@@ -378,8 +384,12 @@ async def _handle(s, section, args):
     if section == "详情":
         profile = effective(s.role.profile, s.data.options)
         return [
-            f"{s.role.role_id} · {s.names[s.cid]} · {s.at} 条",
-            f"预设 {profile.preset or '关'} · 风格 {profile.style or '关'} · {profile.mode}",
+            f"角色 {s.role.role_id}",
+            f"剧情 {s.names[s.cid]} · {s.at} 条",
+            f"预设 {profile.preset or '关'}",
+            f"风格 {profile.style or '关'}",
+            f"场景 {profile.scene or '关'}",
+            f"玩法 {profile.mode}",
             f"世界书 {int(profile.embedded) + len(profile.books)} · 匹配设置 {profile.book_mode_label}",
             f"写作素材 {len(profile.materials)}",
             f"文档 {len(profile.documents)} · 内置库引用 {len(profile.native)}",
@@ -388,30 +398,74 @@ async def _handle(s, section, args):
     return await s.plugin.tavern.tools(s, section, args)
 
 
+def _guard(session, menu):
+    # The pending reply is keyed by a weak event reference. Do not retain the session.
+    plugin, role, cid = session.plugin, session.role, session.cid
+    admin = session.admin_required
+
+    async def check(event):
+        async with plugin.roles.lock(event):
+            current = StorySession(plugin, event, role)
+            current.admin_required = admin
+            await current.check()
+            if not await plugin.chats.current(event, role, cid):
+                raise PermissionError
+
+    return replace(menu, check=check)
+
+
+async def _session_reply(session, section, args, page):
+    if args == ["帮助"] and section in ("剧情", "记忆"):
+        if page > 1:
+            raise StoryError("共 1 页。")
+        if section == "记忆" and session.role.profile.memory == "off":
+            return "此角色未启用记忆。"
+        return story_guide(session) if section == "剧情" else memory_guide(session)
+
+    display = is_table(section, args)
+    rows = await _handle(session, section, args)
+    if section == "剧情" and args[:1] == ["新建"]:
+        return rows[0]
+    if display and section == "记忆" and not rows and page == 1:
+        return replace(memory_guide(session), text="暂无记录。用 /记忆 帮助 查看操作。")
+    output = _page(rows, page, structured=display and section != "记忆")
+    # Long entries can span text pages. Only complete records map to option numbers.
+    if not display or section == "记忆" or any(len(row) > 170 or "\n" in row for row in rows):
+        return output.text
+    return table(session, section, args, output)
+
+
 async def handle_tavern(event, plugin):
     try:
         if not plugin.permissions.can_manage_tavern(event):
             return "群聊仅管理员可管理酒馆，私聊需要高级用户或管理员权限。"
         section, args = _parse(event.get_message_str())
-        page = 1
-        if (
-            args
-            and args[-1].startswith("第")
-            and args[-1].endswith("页")
-            and args[-1][1:-1].isdecimal()
-            and _can_page(section, args[:-1])
-        ):
-            page = number(args.pop()[1:-1], 99999)
-        if section == "帮助":
-            return _page(_HELP, page)
+        if section == "文字" and not args:
+            section, args = "帮助", ["文字"]
+        plain, page = _format_args(section, args)
         async with plugin.roles.lock(event):
             role = await plugin._persona(event)
-            session = await StorySession(plugin, event, role).open()
-            rows = await _handle(session, section, args)
-            await session.check()
-            if section == "剧情" and args[:1] == ["新建"]:
-                return rows[0]
-            return _page(rows, page)
+            if section == "帮助":
+                if page > 1:
+                    raise StoryError("共 1 页。")
+                session = None
+                if role and role.tavern:
+                    try:
+                        session = await StorySession(plugin, event, role).open()
+                    except StoryError:
+                        # The guide remains available without a bound story.
+                        pass
+                reply = tavern_guide(plugin.permissions.can_manage_tavern(event, admin=True), session)
+            else:
+                session = await StorySession(plugin, event, role).open()
+                reply = await _session_reply(session, section, args, page)
+            if session:
+                await session.check()
+            if not isinstance(reply, Menu):
+                return reply
+            if plain:
+                return reply.text
+            return _guard(session, reply) if session else reply
     except StoryError as exc:
         return str(exc)
     except PermissionError:

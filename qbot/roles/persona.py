@@ -311,7 +311,19 @@ def resolve_role(
     raise ValueError("Role unavailable")
 
 
+@dataclass(frozen=True)
+class RoleChoice:
+    role_id: str
+    name: str
+    openings: int
+    label: str
+
+
 def visible_roles(data_dir: Path, audience: Audience) -> list[str]:
+    return [entry.label for entry in role_choices(data_dir, audience)]
+
+
+def role_choices(data_dir: Path, audience: Audience) -> list[RoleChoice]:
     with _library(data_dir) as (base, config, rules):
         entries = []
         for role_id in sorted({"assistant", *rules}):
@@ -320,9 +332,10 @@ def visible_roles(data_dir: Path, audience: Audience) -> list[str]:
             role = _find_card(data_dir, base, _BUNDLED, role_id, config)
             if role is not None:
                 label = role_label(role)
-                if role.tavern and (options := role.tavern.openings(bool(audience.group))):
-                    label += f" · {len(options)} 个开场"
-                entries.append(label)
+                count = len(role.tavern.openings(bool(audience.group))) if role.tavern else 0
+                if count:
+                    label += f" · {count} 个开场"
+                entries.append(RoleChoice(role_id, role.display_name or role_id, count, label))
         return entries
 
 

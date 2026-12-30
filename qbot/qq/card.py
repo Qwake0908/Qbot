@@ -7,6 +7,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from ..browser import Browser
 from .illustrations import resolve
 
 WIDTH, MAX_HEIGHT = 1000, 7680
@@ -63,55 +64,20 @@ def _document(markdown: str, news: bool, theme: str, pictures: list[str] | None)
     return html, katex, layout
 
 
-class CardRenderer:
+class CardRenderer(Browser):
     def __init__(self, web=None):
+        super().__init__(_HERE)
         self.web = web
-        self._driver = None
-        self._browser = None
-        self._lock = asyncio.Lock()
-        self._slots = asyncio.Semaphore(2)
-
-    async def _connect(self):
-        from playwright.async_api import async_playwright
-
-        async with self._lock:
-            if self._driver is None:
-                self._driver = await async_playwright().start()
-            if self._browser is None or not self._browser.is_connected():
-                # Fontconfig reads $XDG_DATA_HOME/fonts. Scope it to this browser.
-                env = None
-                if (_HERE / "fonts").is_dir():
-                    env = {**os.environ, "XDG_DATA_HOME": str(_HERE.resolve())}
-                self._browser = await self._driver.chromium.launch(timeout=10000, env=env)
-            return self._browser
-
-    async def close(self):
-        async with self._lock:
-            try:
-                if self._browser is not None:
-                    await self._browser.close()
-            finally:
-                self._browser = None
-                if self._driver is not None:
-                    await self._driver.stop()
-                    self._driver = None
 
     async def render(
         self, text: str, news: bool = False, theme: str = DEFAULT_THEME,
         *, sources: dict[str, str] | None = None,
     ) -> list[bytes]:
-        async with asyncio.timeout(25), self._slots:
+        async with asyncio.timeout(25), self.slots:
             pictures = [] if sources is not None else None
             html, katex, layout = await asyncio.to_thread(_document, text, news, theme, pictures)
             images = await resolve(pictures, sources, self.web) if pictures else []
-            browser = await self._connect()
-            page = await browser.new_page(
-                viewport={"width": WIDTH, "height": 1600},
-                offline=True,
-                service_workers="block",
-                locale="zh-CN",
-            )
-            try:
+            async with self.page(WIDTH, 1600, scripts=True) as page:
                 await page.set_content(html)
                 # Both scripts are local. The model's text is never evaluated as JS.
                 if await page.locator(".tex").count():
@@ -133,5 +99,3 @@ class CardRenderer:
                     await page.set_viewport_size({"width": WIDTH, "height": height})
                     pages.append(await page.screenshot(type="png"))
                 return pages
-            finally:
-                await page.context.close()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import TYPE_CHECKING
 
@@ -13,48 +14,72 @@ from astrbot.api.platform import MessageType
 from ..chat import magpie
 from ..chat.effort import ChatModel
 from ..chat.image_models import ImageModels, image_label, preference_key
+from ..menus import TEXT_LIMIT, Group, Menu, Row, text_requested
 from ..permissions import Action, Permissions, Role
-from ..roles.persona import Persona, role_label
-from ..qq.policy import TEXT_LIMIT
 from ..qq.themes import PLATFORMS, destination
+from ..roles.persona import Persona, resolve_role, role_label
 from ..roles.state import READ, SAVE, state_tools
 
 if TYPE_CHECKING:
     from ...main import QbotPlugin
 
 
-def help_text(event: AstrMessageEvent, permissions: Permissions) -> str:
+def help_menu(event: AstrMessageEvent, permissions: Permissions) -> Menu | str:
     rank = permissions.role(event)
     if rank is None:
         return "无法核验当前账号的身份。"
+    args = event.get_message_str().split()[1:]
+    plain = text_requested(args)
     group = event.get_message_type() == MessageType.GROUP_MESSAGE
+    scope = f"{rank.value} · {'群聊' if group else '私聊'}"
     editable = permissions.can_adjust_chat(event)
-    lines = [
-        f"Qbot · {rank.value} · {'群聊' if group else '私聊'}",
-        "/帮助 指令  /状态 配置",
-        "/权限  /sid 会话",
-        "/角色列表 [页码]  /当前角色",
+    common = [
+        Row("/状态", "角色、模型与工具", "[页码]"),
+        Row("/权限", "我的用户等级"),
+        Row("/sid", "会话与身份标识"),
     ]
+    roles = [Row("/角色列表", "查看可用角色", "[页码]"), Row("/当前角色", "查看生效角色")]
+    settings, management = [], []
     if permissions.can_clear_context(event):
-        lines.append("/clear 清空上下文")
-    if event.get_platform_name() in PLATFORMS:
-        lines.append("/长图样式 [名称或默认]" if editable else "/长图样式")
-    lines.append("/生图模型 [序号或名称]" if editable else "/生图模型")
+        common.append(Row("/clear", "清空上下文"))
     if permissions.can_switch_role(event):
-        lines.append("/切换角色  /酒馆")
+        roles.append(Row("/切换角色", "切换或恢复默认", "标识 [开场编号]"))
+    if permissions.can_manage_tavern(event):
+        roles.append(Row("/酒馆", "剧情、预设与记忆"))
     if editable:
-        lines.extend(["/model 模型", "/effort 思考等级"])
+        settings.extend([
+            Row("/model", "聊天模型", "[序号]"),
+            Row("/effort", "思考等级", "[档位]"),
+        ])
+    settings.append(Row("/生图模型", "选择生图模型" if editable else "查看可用模型", "[序号或名称]" if editable else ""))
+    if event.get_platform_name() in PLATFORMS:
+        settings.append(Row("/长图样式", "长文排版", "[名称或默认]" if editable else ""))
     if rank.allows(Action.CONFIGURE_BOT):
-        lines.append("/provider 提供商")
+        management.append(Row("/provider", "模型提供商"))
     if rank.allows(Action.MANAGE_ADVANCED_USERS):
         target = "@成员" if group else "UID"
-        lines.extend([
-            "/高级用户列表 [页码]",
-            f"/添加高级用户 {target}  /移除高级用户 {target}",
+        management.extend([
+            Row("/高级用户列表", "查看人数" if group else "查看名单", "" if group else "[页码]"),
+            Row("/添加高级用户", "授予高级权限", target),
+            Row("/移除高级用户", "撤销高级权限", target),
         ])
     if permissions.can_develop(event):
-        lines.append("/codex 帮助")
-    return "\n".join(lines)
+        management.append(Row("/codex 帮助", "开发任务"))
+
+    # Compact enough for adapters with a 200-character text limit.
+    lines = [f"Qbot · {scope}", "/帮助 指令  /状态 配置", "/权限  /sid 会话"]
+    lines.extend(f"{row.key} {row.description}" for row in common[3:])
+    lines.append("  ".join([roles[0].usage, *(r.key for r in roles[1:])]))
+    lines.extend(r.usage for r in settings + management)
+    text = "\n".join(lines)
+    if plain:
+        return text
+    return Menu(
+        "Qbot 指令", scope,
+        [Group("会话", common), Group("角色", roles), Group("设置", settings),
+         Group("管理", management)],
+        text, tip="[ ] 内为可选参数，发送时去掉括号。文字版用 /帮助 文字",
+    )
 
 
 _LABELS = {
@@ -230,7 +255,7 @@ async def _tools(
     return list(dict.fromkeys(labels)), registered.get(magpie.GENERATE)
 
 
-def _page(lines: list[str], tools: list[str], page: int) -> str:
+def _pages(lines: list[str], tools: list[str]) -> list[str]:
     # Leave room for the next-page command even with long model IDs.
     limit = TEXT_LIMIT - 20
     pages = [""]
@@ -247,16 +272,12 @@ def _page(lines: list[str], tools: list[str], page: int) -> str:
         else:
             pages[-1] += prefix + label
         prefix = "、"
-    if not 1 <= page <= len(pages):
-        return f"状态共 {len(pages)} 页。"
-    text = pages[page - 1]
-    if page < len(pages):
-        text += f"\n下一页 /状态 {page + 1}"
-    return text
+    return pages
 
 
-async def status_text(event: AstrMessageEvent, plugin: QbotPlugin) -> str:
+async def status_menu(event: AstrMessageEvent, plugin: QbotPlugin) -> Menu | str:
     args = event.get_message_str().split()[1:]
+    plain = text_requested(args)
     if args and (len(args) != 1 or not re.fullmatch(r"[1-9][0-9]{0,4}", args[0])):
         return "用法 /状态 [页码]"
     permissions = plugin.permissions
@@ -305,4 +326,30 @@ async def status_text(event: AstrMessageEvent, plugin: QbotPlugin) -> str:
         or audience != permissions.audience(event)
     ):
         return "会话或权限已变化，请重新查询。"
-    return _page(lines, tools, int(args[0]) if args else 1)
+    pages = _pages(lines, tools)
+    page = int(args[0]) if args else 1
+    if not 1 <= page <= len(pages):
+        return f"状态共 {len(pages)} 页。"
+    text = pages[page - 1]
+    fields = []
+    for line in text.splitlines():
+        key, _, value = line.partition(" ")
+        fields.append(Row(key, value))
+    if page < len(pages):
+        text += f"\n下一页 /状态 {page + 1}"
+        fields.append(Row(f"/状态 {page + 1}", "下一页"))
+    if plain:
+        return text
+
+    async def check(current):
+        if role is not None:
+            selected = await plugin.roles.selected(current)
+            if role != await asyncio.to_thread(
+                resolve_role, plugin.data_dir, selected, audience=plugin.permissions.audience(current)
+            ):
+                raise PermissionError
+
+    return Menu(
+        "会话状态", f"{rank.value} · {page}/{len(pages)}", [Group("", fields)], text,
+        check=check, tip="文字版  /状态 文字",
+    )

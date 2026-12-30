@@ -947,6 +947,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
                 {
                     "advanced_users": ["demo:" + USER],
                     "exclude_commands_from_context": True,
+                    "menu_text_platforms": [],
                     "excluded_qq_groups": ["demo:123:group"],
                     "qq_card_theme": self.schema["qq_card_theme"]["default"],
                     "web_fallback_proxy": "",

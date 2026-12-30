@@ -59,10 +59,10 @@ def _interleave(parts, sources):
 
 
 class QQReplies:
-    def __init__(self, star: Star, theme: str | None = None, *, web=None):
+    def __init__(self, star: Star, theme: str | None, *, renderer: CardRenderer):
         self.context = star.context
         self.themes = CardThemes(star, theme)
-        self.renderer = CardRenderer(web)
+        self.renderer = renderer
         self._sources = WeakKeyDictionary()
 
     def collect_images(self, event, response) -> None:

@@ -3,6 +3,7 @@ _conf_schema.json
 main.py
 metadata.yaml
 qbot/__init__.py
+qbot/browser.py
 qbot/chat/__init__.py
 qbot/chat/attachments.py
 qbot/chat/effort.py
@@ -19,12 +20,17 @@ qbot/commands/codex.py
 qbot/commands/info.py
 qbot/commands/roles.py
 qbot/commands/tavern.py
+qbot/commands/tavern_menus.py
 qbot/commands/users.py
 qbot/context/__init__.py
 qbot/context/commands.py
 qbot/context/history.py
 qbot/context/images.py
 qbot/context/sessions.py
+qbot/menus/__init__.py
+qbot/menus/delivery.py
+qbot/menus/menu.css
+qbot/menus/render.py
 qbot/permissions.py
 qbot/qq/__init__.py
 qbot/qq/card.css

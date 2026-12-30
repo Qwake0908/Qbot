@@ -22,7 +22,7 @@ class PluginLayoutTest(unittest.TestCase):
         )
         self.assertCountEqual(
             [name for name in manifest if name.endswith((".css", ".js"))],
-            ["qbot/qq/card.css", "qbot/qq/layout.js"],
+            ["qbot/menus/menu.css", "qbot/qq/card.css", "qbot/qq/layout.js"],
         )
         for name in manifest:
             with self.subTest(path=name):

@@ -43,7 +43,7 @@ segment='[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}'
 role_file="^roles/$identifier/(role\.toml|prompts/$identifier\.md|resources/($segment/)*$segment\.(txt|md))$"
 
 mandatory=(main.py metadata.yaml LICENSE)
-extra='^qbot/qq/(card\.css|layout\.js)$'
+extra='^qbot/(qq/(card\.css|layout\.js)|menus/menu\.css)$'
 if [[ $package == qbot-import-v3 ]]; then
     mandatory=(LICENSE scripts/import_v3.py scripts/install_roles.py)
     root_file='^LICENSE$'

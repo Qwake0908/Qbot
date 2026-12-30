@@ -8,7 +8,8 @@
 | --- | --- |
 | 图片与模型报错 | [images.py](../qbot/context/images.py) 选择本轮携带的历史图片，[errors.py](../qbot/chat/errors.py) 生成简短的错误提示 |
 | 指令与模型上下文 | [qbot/context/](../qbot/context/) 下的 `commands.py` 标记指令并识别引用，`history.py` 过滤原生群历史工具读取的记录 |
-| 指令、菜单和状态页 | [qbot/commands/](../qbot/commands/) 下的 `info.py`、`roles.py`、`users.py` 和 `codex.py` |
+| 指令、菜单和状态页 | [qbot/commands/](../qbot/commands/) 生成当前会话的指令、分页内容与文字回复，[tavern_menus.py](../qbot/commands/tavern_menus.py) 定义酒馆指令表 |
+| 跨平台图片菜单 | [qbot/menus/](../qbot/menus/) 负责排版、输出复核和图片消息。[browser.py](../qbot/browser.py) 与长文渲染共用 Chromium，逐次创建离线上下文 |
 | 谁能操作 | [qbot/permissions.py](../qbot/permissions.py) 统一判断用户等级、平台和会话权限 |
 | 选择模型、设置思考等级、限制私聊任务创建 | [qbot/chat/](../qbot/chat/) 下的 `models.py`、`effort.py` 和 `tasks.py` |
 | 搜索、统计与图片发送 | [magpie.py](../qbot/chat/magpie.py) 适配 MCP，[image_models.py](../qbot/chat/image_models.py) 处理会话的生图偏好，[pictures.py](../qbot/chat/pictures.py) 核验图片并管理临时文件。部署见 [Magpie 工具](magpie.md) |
@@ -66,14 +67,14 @@ bash scripts/setup.sh
 
 | 改动 | 优先检查 |
 | --- | --- |
-| 指令和权限 | `test_permissions.py`、`test_effort.py`、`test_private_tasks.py` |
+| 指令和权限 | `test_menus.py`、`test_permissions.py`、`test_effort.py`、`test_private_tasks.py` |
 | 角色和存档 | `test_cards.py`、`test_role_*.py`、`test_resources.py`、`test_state_tools.py` |
 | 酒馆 | `test_tavern*.py` 覆盖多格式导入、授权、世界书计时与预算、检索降级、记忆、存档、旧数据兼容、撤权和任务重载。原生指令和会话测试使用隔离的 AstrBot SQLite 数据库 |
 | 公网访问与媒体 | `test_public_web.py`、`test_magpie.py`、`test_reply_hooks.py`、`test_illustrations.py` |
 | QQ 消息与长图 | `test_qq_group_scene.py`、`test_reply_*.py`、`test_mathtext.py`、`test_astrbot.py` |
 | 目录与发行包 | `test_package.py`、`test_publish_roles.py`、`test_codex_*.py` |
 
-[测试](../tests/) 使用临时目录、虚构事件和模拟发送接口。不会调用真实模型或向 QQ 发送消息。真实平台投递需另行验证。
+[测试](../tests/) 使用临时目录、虚构事件和模拟发送接口。图片菜单测试覆盖原生指令与回复处理、权限变化、离线渲染和图片文件清理。安装对应适配器后，可检查 QQ、Telegram 和 Discord 对同一张 PNG 的处理。测试不调用真实模型或向平台发送消息，真实平台投递需另行验证。
 
 ## 打包与回滚
 

@@ -11,6 +11,12 @@
     "default": true,
     "hint": "所有角色共用。过滤群历史检索中的指令和可识别的指令引用，保留原始记录。关闭后沿用 AstrBot 原生检索。"
   },
+  "menu_text_platforms": {
+    "description": "使用文字菜单的平台或实例",
+    "type": "list",
+    "default": [],
+    "hint": "默认用图片显示指令菜单。每项填写一个适配器名称或平台实例 ID，填写 * 对全部平台使用文字。用户也可单次发送 /帮助 文字。"
+  },
   "excluded_qq_groups": {
     "description": "清理并排除的 QQ 群场景",
     "type": "list",

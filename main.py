@@ -19,13 +19,15 @@ from .qbot.chat.tasks import PrivateTaskTool
 from .qbot.chat.web import PublicWeb
 from .qbot.commands import roles
 from .qbot.commands.codex import handle_codex
-from .qbot.commands.info import help_text, image_model_text, status_text
+from .qbot.commands.info import help_menu, image_model_text, status_menu
 from .qbot.commands.tavern import ALIASES, handle_tavern
 from .qbot.commands.users import handle_command
 from .qbot.context.commands import CommandIndex
 from .qbot.context.history import wrap_history
 from .qbot.context.images import limit_history_images
+from .qbot.menus.delivery import MenuReplies
 from .qbot.permissions import Permissions
+from .qbot.qq.card import CardRenderer
 from .qbot.qq.policy import GUIDE
 from .qbot.qq.replies import PLATFORMS, QQReplies
 from .qbot.qq.scenes import QQGroupScenes
@@ -38,7 +40,6 @@ from .qbot.roles.state import attach_state, clear_saved_data
 from .qbot.roles.tools import RoleRequest, role_tools
 from .qbot.tavern.prompt import clear_inserts
 from .qbot.tavern.runtime import Tavern
-
 
 CHAT_PLATFORMS = (*PLATFORMS, "telegram")
 
@@ -62,13 +63,15 @@ class QbotPlugin(Star):
         )
         self.qq_waiting = QQWaiting()
         self.web = PublicWeb(self.config.get("web_fallback_proxy", ""))
-        self.qq_replies = QQReplies(self, self.config.get("qq_card_theme"), web=self.web)
+        self.renderer = CardRenderer(self.web)
+        self.menus = MenuReplies(self, self.renderer)
+        self.qq_replies = QQReplies(self, self.config.get("qq_card_theme"), renderer=self.renderer)
         self.scenes = QQGroupScenes(self, self.config.get("excluded_qq_groups", []))
 
     async def terminate(self) -> None:
         await self.tavern.jobs.close()
         await self.qq_waiting.close()
-        await self.qq_replies.renderer.close()
+        await self.renderer.close()
 
     async def initialize(self) -> None:
         self.data_dir = StarTools.get_data_dir("astrbot_plugin_qbot")
@@ -87,6 +90,7 @@ class QbotPlugin(Star):
     async def mark_command_reply(self, event: AstrMessageEvent) -> None:
         if self.config.get("exclude_commands_from_context", True):
             self.command_index.remember_reply(event)
+        await self.menus.decorate(event)
 
     @filter.on_llm_request(priority=-105)
     async def filter_command_context(self, event: AstrMessageEvent, req: ProviderRequest) -> None:
@@ -234,8 +238,7 @@ class QbotPlugin(Star):
     async def show_help(self, event: AstrMessageEvent) -> MessageEventResult:
         """按当前用户权限和会话类型列出可用指令。"""
         event.should_call_llm(True)
-        text = help_text(event, self.permissions)
-        return _plain_reply(event, text)
+        return self.menus.reply(event, help_menu(event, self.permissions))
 
     @filter.command("状态", alias={"qstatus"})
     async def show_status(self, event: AstrMessageEvent) -> MessageEventResult:
@@ -243,11 +246,11 @@ class QbotPlugin(Star):
         event.should_call_llm(True)
         try:
             async with asyncio.timeout(5):
-                text = await status_text(event, self)
+                text = await status_menu(event, self)
         except Exception as exc:
             self.logger.warning("Qbot 状态查询失败（%s）。", type(exc).__name__)
             text = "暂时无法读取当前会话状态，请稍后重试。"
-        return _plain_reply(event, text)
+        return self.menus.reply(event, text)
 
     @filter.command("权限")
     async def show_permissions(self, event: AstrMessageEvent) -> MessageEventResult:
@@ -282,14 +285,13 @@ class QbotPlugin(Star):
     async def list_roles(self, event: AstrMessageEvent) -> MessageEventResult:
         """查看当前会话可见的角色，可指定页码。"""
         event.should_call_llm(True)
-        text = await roles.list_roles(event, self)
-        return _plain_reply(event, text)
+        return self.menus.reply(event, await roles.list_roles(event, self))
 
     @filter.command("酒馆", alias=ALIASES)
     async def tavern_command(self, event: AstrMessageEvent) -> MessageEventResult:
         """管理本局剧情、记忆、预设和资料。"""
         event.should_call_llm(True)
-        return _plain_reply(event, await handle_tavern(event, self))
+        return self.menus.reply(event, await handle_tavern(event, self))
 
     @filter.regex(r"^@记住\s*[:：]")
     async def inline_memory(self, event: AstrMessageEvent) -> MessageEventResult | None:
