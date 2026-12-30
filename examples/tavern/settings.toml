@@ -31,3 +31,8 @@ memory = "review"
 auto_compact = true
 compact_threshold = 16000
 keep_turns = 2
+
+# 可选。先在 AstrBot 配置向量提供商，按 docs/tavern.md 的「世界书匹配」设置。
+# [roles.ferry.book_match]
+# mode = "hybrid"
+# provider = "my-embedding"

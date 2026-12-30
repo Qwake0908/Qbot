@@ -15,6 +15,19 @@ def valid_variable(name: str, value: str) -> bool:
     return bool(_NAME.fullmatch(name) and 0 < len(value) <= 96 and value.isprintable())
 
 
+def variables_at(changes, *, before=None, initial=None) -> dict[str, str]:
+    """An edit at position N first applies when scanning message N + 1."""
+    active = dict(initial or {})
+    for when, name, value in changes:
+        if before is not None and when >= before:
+            continue
+        if value:
+            active[name] = value
+        else:
+            active.pop(name, None)
+    return active
+
+
 @dataclass(frozen=True, repr=False)
 class Condition:
     name: str

@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import math
 import struct
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from ..roles.store import database
@@ -19,6 +19,17 @@ _BATCH = 24
 
 def _key(text: str):
     return hashlib.sha256(text.encode()).hexdigest()
+
+
+@contextmanager
+def _adapter_call():
+    """Normalize vendor-specific errors without including request data in diagnostics."""
+    try:
+        yield
+    except (PermissionError, TimeoutError):
+        raise
+    except Exception as exc:
+        raise ValueError("Embedding adapter failed") from exc
 
 
 def _unit(raw):
@@ -46,10 +57,14 @@ class Index:
         self.write_lock = write_lock or nullcontext()
         self.authorize = authorize
         self.path = root / "tavern-index.sqlite3"
-        self.provider = context.get_provider_by_id(provider)
-        if not self.provider or not callable(getattr(self.provider, "get_embeddings", None)):
-            raise ValueError("No embedding provider")
-        model = getattr(self.provider, "get_model", lambda: "")()
+        with _adapter_call():
+            self.provider = context.get_provider_by_id(provider)
+            if not self.provider or not callable(getattr(self.provider, "get_embeddings", None)):
+                raise ValueError("No embedding provider")
+            # Some adapters populate model but leave get_model() empty.
+            model = getattr(self.provider, "get_model", lambda: "")() or getattr(
+                self.provider, "model", ""
+            )
         self.identity = digest(provider, str(model or "default"))
 
     async def _save(self, action, *args):
@@ -90,16 +105,29 @@ class Index:
             )
 
     async def embed(self, texts):
-        async with asyncio.timeout(10):
-            raw = await self.provider.get_embeddings(texts)
-        if len(raw) != len(texts):
-            raise ValueError("Incomplete vector batch")
-        result = [_unit(x) for x in raw]
+        with _adapter_call():
+            async with asyncio.timeout(10):
+                raw = await self.provider.get_embeddings(texts)
+            if len(raw) != len(texts):
+                raise ValueError("Incomplete vector batch")
+            result = [_unit(x) for x in raw]
         if len({len(x) for x in result}) != 1:
             raise ValueError("Embedding dimension drift")
         return result
 
+    async def query(self, text, cache=None):
+        """A cache belongs to a single authorized turn, never to a conversation."""
+        key = (self.identity, text)
+        if cache is not None and key in cache:
+            return cache[key]
+        (vector,) = await self.embed([text])
+        if cache is not None:
+            cache[key] = vector
+        return vector
+
     async def _batch(self, values, dim):
+        if self.authorize:
+            await self.authorize()
         vectors = await self.embed(list(values.values()))
         if dim and len(vectors[0]) != dim:
             raise ValueError("Embedding dimension drift")

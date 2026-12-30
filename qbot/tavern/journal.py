@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from ..roles.store import _SCHEMA, ConflictError, database
-from .conditions import valid_variable
+from .conditions import valid_variable, variables_at
 from .memory import Note, StoryError, latest, remember
 
 _STORIES = """CREATE TABLE IF NOT EXISTS tavern_stories(
@@ -68,14 +68,8 @@ class JournalData:
             self.next_id = max(self.next_id, item.id + 1)
         return item
 
-    def variables(self) -> dict:
-        values = {}
-        for _, key, value in self.changes:
-            if value:
-                values[key] = value
-            else:
-                values.pop(key, None)
-        return values
+    def variables(self, *, before=None) -> dict:
+        return variables_at(self.changes, before=before)
 
     def set_variable(self, at, name: str, value: str):
         if not valid_variable(name, value or "x") or (not value and name not in self.variables()):

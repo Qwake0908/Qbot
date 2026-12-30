@@ -29,6 +29,7 @@ def _portable(path, roles):
         if (
             not isinstance(table, dict)
             or any(k.endswith("_provider") for k in table)
+            or table.get("book_match")
             or table.get("native_persona")
             or table.get("card_instructions")
             or table.get("memory", "manual") not in ("off", "manual")

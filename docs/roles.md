@@ -33,11 +33,12 @@ python3 scripts/import_v3.py "$PLUGIN_DATA" "$CARD" --apply
 | [Character Card V3](https://github.com/kwaroran/character-card-spec-v3/blob/f3a86af019fbd99f788f7a1155f399655b34ab35/SPEC_V3.md#L63-L115) | UTF-8 JSON，最多 1 MiB，`spec = chara_card_v3`、`spec_version = 3.0`。加载名称、描述、性格、场景，单次替换 `{{char}}` 和 `{{user}}`。昵称为空时用「用户」 |
 | 开场与示例 | 私聊先取非空 `first_mes`，再取 `alternate_greetings`。群聊在普通开场之后追加专用开场。所选开场只写入一次。`mes_example` 按段进入当轮提示 |
 | 世界书与预算 | 支持卡内与独立世界书、主次关键词、延迟、持续、冷却、变量、互斥组、递归和指定插入位置。详见[规则与预算](tavern.md#世界书与素材) |
+| 世界书匹配 | 默认关键词。可按角色选择[语义或混合匹配](tavern.md#世界书匹配)，由部署方指定 AstrBot 的向量提供商 |
 | 兼容限制 | 默认关闭 `system_prompt` 和 `post_history_instructions`，可在本地资料配置里作为写作参考启用。不执行卡内脚本，不读取远程资源。正则关键词和未支持的插入位置会导致校验失败 |
 
 [酒馆指南](tavern.md)列出 V1、V2、图片、CHARX、文本和 AstrBot 人格的支持范围，以及独立预设、资料包和授权方式。
 
-持续时间对照 [SillyTavern 1.20.1 的计时规则](https://github.com/SillyTavern/SillyTavern/blob/591f1ebe607ef8939317be695b4c6235b98ae4fc/public/scripts/world-info.js#L614-L659)。例如，用户触发后，下一条助手回复和下一条用户消息已过去两条。此时 `sticky=2` 已到期，`sticky=3` 仍生效。到期后若关键词仍在扫描窗口内，可以再次触发。Qbot 从当前可见对话重建条件，清空、裁剪或编辑历史会影响结果。
+持续时间对照 [SillyTavern 1.20.1 的计时规则](https://github.com/SillyTavern/SillyTavern/blob/591f1ebe607ef8939317be695b4c6235b98ae4fc/public/scripts/world-info.js#L614-L659)。例如，用户触发后，下一条助手回复和下一条用户消息已过去两条。此时 `sticky=2` 已到期，`sticky=3` 仍生效。到期后可以再次触发。关键词模式从当前可见对话重建条件，语义和混合模式沿用本局内存中的入选记录。清空、裁剪或编辑历史会影响结果。
 
 ### 在整库中维护 V3 卡
 

@@ -66,6 +66,7 @@ class ProjectTests(unittest.TestCase):
             [("cards/test.txt", b"")],
             [("tavern/settings.toml", "[roles.train]\nexamples=false")],
             [("tavern/settings.toml", '[defaults]\nembedding_provider="private"')],
+            [("tavern/settings.toml", '[roles.ferry.book_match]\nmode="hybrid"\nprovider="other"')],
             [("tavern/settings.toml", "[defaults]\nauto_compact=true")],
             [("tavern/settings.toml", '[defaults]\ndocuments=["kb:unrelated"]')],
         ]:

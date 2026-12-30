@@ -91,7 +91,10 @@ def configure(profile: Profile, options: dict, section: str, args: list) -> tupl
         opt = "disabled_" + key
         if not args or args == ["列表"]:
             enabled = set(mounts(active, key))
-            return [f"{section} · {len(enabled)}/{len(names)}"] + [
+            title = f"{section} · {len(enabled)}/{len(names)}"
+            if key == "books":
+                title += f" · 匹配设置 {active.book_mode_label}"
+            return [title] + [
                 f"{i}. {'开' if x in enabled else '关'} {x}" for i, x in enumerate(names, 1)
             ], False
         if args == ["默认"]:

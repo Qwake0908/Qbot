@@ -15,7 +15,7 @@
 | 公网下载与附件 | [web.py](../qbot/chat/web.py) 校验地址和切换线路，[pages.py](../qbot/chat/pages.py) 提取正文，[attachments.py](../qbot/chat/attachments.py) 预取附件并调用原生发送工具 |
 | 角色的加载与可见性 | [qbot/roles/](../qbot/roles/) 下的 `persona.py` 解析角色卡，`access.py` 校验规则，`sessions.py` 保存选择 |
 | 角色与资料导入 | [import_v3.py](../scripts/import_v3.py) 负责预览与安装，[card_input.py](../scripts/card_input.py) 提取文本，[project_input.py](../scripts/project_input.py) 校验资料 ZIP，[library.py](../qbot/tavern/library.py) 限制授权范围 |
-| 酒馆与世界书 | [runtime.py](../qbot/tavern/runtime.py) 编排请求，[prompt.py](../qbot/tavern/prompt.py) 统一分配预算，[worldbook.py](../qbot/tavern/worldbook.py) 执行触发与计时规则 |
+| 酒馆与世界书 | [runtime.py](../qbot/tavern/runtime.py) 编排请求，[prompt.py](../qbot/tavern/prompt.py) 统一分配预算，[book_vectors.py](../qbot/tavern/book_vectors.py) 获取可选的语义分数，[worldbook.py](../qbot/tavern/worldbook.py) 执行触发与计时规则 |
 | 剧情与记忆 | [指令](../qbot/commands/tavern.py) 和 [stories.py](../qbot/tavern/stories.py) 操作原生对话，[journal.py](../qbot/tavern/journal.py) 管理版本与命名存档，[jobs.py](../qbot/tavern/jobs.py) 管理后台任务 |
 | 角色的素材、存档和技能 | [tools.py](../qbot/roles/tools.py) 读取素材，[state.py](../qbot/roles/state.py) 与 [store.py](../qbot/roles/store.py) 管理存档，[skills.py](../qbot/roles/skills.py) 选择清单 |
 | QQ 回复与群消息投递 | [qbot/qq/](../qbot/qq/) 下的 `policy.py` 判断是否转图，`mathtext.py` 识别公式，`markup.py` 转换 Markdown，`card.py` 调用 Chromium，`card.css` 和 `layout.js` 负责样式与分页，`replies.py` 处理消息，`waiting.py` 处理等待提示，`scenes.py` 恢复群场景 |

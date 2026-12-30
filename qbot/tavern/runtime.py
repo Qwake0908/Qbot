@@ -7,6 +7,7 @@ from weakref import WeakKeyDictionary
 
 from ..roles.conversations import _receipt, speaker, story_scope
 from ..roles.persona import resolve_role
+from .book_vectors import score_books
 from .cards import MAX_BYTES, native_fields
 from .conditions import valid_variable
 from .diagnostics import Trace, lint
@@ -100,6 +101,8 @@ class Tavern:
         store = Journal(plugin.data_dir)
         audience = plugin.permissions.audience(event)
         trace = Trace(role=role.role_id, group=bool(event.get_group_id()))
+        if scope.story in self.traces:
+            trace.book_timers = self.traces[scope.story].book_timers.copy()
         notice = event.get_extra("_qbot_compaction")
         if notice:
             trace.warnings.append(notice)
@@ -161,6 +164,7 @@ class Tavern:
         if profile.native_persona:
             await authorize()
         card = await _native_card(plugin.context, event, role.tavern, profile.native_persona, trace)
+        query_cache = {}
         hits = await retrieve(
             plugin.context,
             plugin.data_dir,
@@ -172,6 +176,19 @@ class Tavern:
             trace,
             authorize=authorize,
             write_lock=plugin.roles.lock(event),
+            query_cache=query_cache,
+        )
+        hits["世界书"] = await score_books(
+            plugin,
+            role,
+            profile,
+            data,
+            history,
+            prompt,
+            trace,
+            authorize,
+            plugin.roles.lock(event),
+            query_cache=query_cache,
         )
         if profile.decision_provider and prompt:
             await authorize()
@@ -234,6 +251,9 @@ class Tavern:
             raise StoryError("请提供 1 至 2048 个字符的模拟输入。")
         profile = effective(s.role.profile, s.data.options)
         trace = Trace(simulation=True, role=s.role.role_id, group=bool(s.event.get_group_id()))
+        scores = await score_books(
+            self.plugin, s.role, profile, s.data, s.history, prompt, trace, s.authorize, None
+        )
         if profile.native_persona:
             trace.warnings.append("模拟跳过原生人格查询。")
         hits = await retrieve(
@@ -246,6 +266,7 @@ class Tavern:
             prompt,
             trace,
         )
+        hits["世界书"] = scores
         await asyncio.to_thread(
             compose,
             s.role.tavern,

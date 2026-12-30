@@ -2,9 +2,11 @@
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .cards import Book, Card, Entry
+from .conditions import variables_at
+from .library import BookMatch
 
 
 def _text(content) -> str:
@@ -22,7 +24,7 @@ def _text(content) -> str:
     return ""
 
 
-def _matches(entry: Entry, text: str) -> str:
+def _matches(entry: Entry, text: str, *, secondary_only=False) -> str:
     def found(key: str) -> bool:
         key = key if entry.case_sensitive else key.casefold()
         if key in text:
@@ -33,7 +35,7 @@ def _matches(entry: Entry, text: str) -> str:
         pairs = set(zip(key, key[1:], strict=False))
         return sum(a + b in text for a, b in pairs) * 100 >= len(pairs) * entry.sensitivity
 
-    if not (all if entry.all_keys else any)(map(found, entry.keys)):
+    if not secondary_only and not (all if entry.all_keys else any)(map(found, entry.keys)):
         return "主关键词未命中"
     if entry.secondary:
         # SillyTavern selectiveLogic: AND_ANY, NOT_ALL, NOT_ANY, AND_ALL.
@@ -42,6 +44,70 @@ def _matches(entry: Entry, text: str) -> str:
         if matched == (entry.logic in (1, 2)):
             return "次级条件不符"
     return ""
+
+
+def positive_secondary(entry: Entry) -> bool:
+    return not entry.constant and bool(entry.secondary) and entry.logic in (0, 3)
+
+
+def _independent(entry: Entry, text: str) -> bool:
+    """A single substring (also a nested one) isn't two independent positive signals."""
+
+    def bounds(keys):
+        first_end, last_start = len(text) + 1, -1
+        for key in keys:
+            key = key if entry.case_sensitive else key.casefold()
+            pos = text.find(key)
+            if pos != -1:
+                first_end = min(first_end, pos + len(key))
+                last_start = max(last_start, text.rfind(key))
+        return first_end, last_start
+
+    primary_end, primary_start = bounds(entry.keys)
+    secondary_end, secondary_start = bounds(entry.secondary)
+    return primary_end <= secondary_start or secondary_end <= primary_start
+
+
+def _hybrid_keywords(entry: Entry, text: str) -> str:
+    if missing := _matches(entry, text):
+        return missing
+    if positive_secondary(entry) and not _independent(entry, text):
+        return "主次关键词重叠"
+    return ""
+
+
+def _gate(entry: Entry, text: str, mode: str) -> str:
+    # An explicit negative rule still vetoes a semantic match.
+    if mode == "semantic":
+        if entry.secondary and entry.logic in (1, 2):
+            return _matches(entry, text, secondary_only=True)
+        return ""
+    if entry.secondary or entry.all_keys:
+        return _hybrid_keywords(entry, text)
+    return ""
+
+
+def _rank_entries(rows, match, scores, prompt):
+    """Current-message matches can add weight. Old words alone never add weight."""
+    evidence = {}
+    folded = prompt.casefold()
+    for name, entry in rows:
+        key = (name, entry.uid)
+        if key not in scores:
+            continue
+        current = prompt if entry.case_sensitive else folded
+        direct = match.mode == "hybrid" and not _hybrid_keywords(entry, current)
+        bonus = match.keyword_bonus if direct else 0
+        score = scores[key]
+        label = f"混合 {score:.3f}+{bonus:.3f}" if direct else f"语义 {score:.3f}"
+        evidence[key] = (score + bonus, label)
+
+    def priority(pair):
+        name, entry = pair
+        score, _ = evidence.get((name, entry.uid), (-2, ""))
+        return entry.constant, entry.group_weight, score
+
+    return sorted(rows, key=priority, reverse=True), evidence
 
 
 def _estimate(text: str) -> int:
@@ -76,6 +142,7 @@ class Decision:
 class Selection:
     entries: tuple[Entry, ...]
     decisions: tuple[Decision, ...]
+    timers: dict[tuple[str, int], tuple[int, int]] = field(default_factory=dict)
 
 
 def scan_books(
@@ -90,8 +157,11 @@ def scan_books(
     offset: int = 0,
     overhead: int = 0,
     changes: tuple[tuple[int, str, str], ...] = (),
+    match: BookMatch | None = None,
+    scores: dict[tuple[str, int], float] | None = None,
+    timers: dict | None = None,
 ) -> Selection:
-    """Rebuild timers from this story only. No mutation on retry, simulation or edit."""
+    """Replay local rules or use actual vector activations from this story only."""
     messages = visible_messages(history)
     messages.append(("user", prompt))
     rows = sorted(
@@ -101,6 +171,12 @@ def scan_books(
     )
     if not rows:
         return Selection((), ())
+
+    configured = match is not None and match.mode != "keyword"
+    ranked = configured and scores is not None
+    candidates = rows
+    if ranked:
+        candidates, evidence = _rank_entries(rows, match, scores, prompt)
 
     def window(end: int, row: Entry, cache: dict) -> str:
         key = (row.depth, row.case_sensitive)
@@ -112,13 +188,13 @@ def scan_books(
 
     # A gap without possible surviving triggers cuts off all older budget dependencies.
     timed = [(n, e, max(1, e.sticky) + e.cooldown) for n, e in rows if e.sticky > 1 or e.cooldown]
-    duration = max((span for _, _, span in timed), default=1)
+    duration = 1 if configured else max((span for _, _, span in timed), default=1)
     # A recursive book may provide a missing primary or secondary keyword. Test
     # the union of possible sources once, without expanding any actual entries.
     # A negative result only permits skipping when no primary occurs in the chat.
     recursive = {(n, e.uid) for n, e, _ in timed if books[n].recursive and not e.exclude_recursion}
     potential = set()
-    if recursive and len(messages) > 1:
+    if recursive and not configured and len(messages) > 1:
         sources = []
         for name, entry in rows:
             if books[name].recursive and not entry.prevent_recursion:
@@ -160,23 +236,33 @@ def scan_books(
                     first = end
                     break
 
-    until, costs = {}, {}
+    until, costs, starts = {}, {}, {}
+    if configured and timers:
+        # Do not resend old messages to a provider or recreate vetoed hits from keywords.
+        # Validate the original user turn and entry after edits, retries and compaction.
+        for name, entry, span in timed:
+            key = name, entry.uid
+            if key not in timers:
+                continue
+            when, fingerprint = timers[key]
+            pos = when - offset
+            if 1 <= pos < first and first - pos < span:
+                who, text = messages[pos - 1]
+                if who == "user" and hash((match, entry, text)) == fingerprint:
+                    until[key] = pos + max(1, entry.sticky)
+                    starts[key] = timers[key]
     # Only a user message triggers a scan. Replies count toward depth and expiry.
     for end in range(first, len(messages) + 1):
         if messages[end - 1][0] != "user":
             continue
-        active = variables or {}
-        if changes:
-            active = dict(active)
-            for when, name, value in changes:
-                if when < end + offset:
-                    if value:
-                        active[name] = value
-                    else:
-                        active.pop(name, None)
+        active = variables_at(changes, before=end + offset, initial=variables)
+        exclude = match and match.excludes_selective(messages[end - 1][1])
         scans, reasons, chosen, spent, groups = {}, {}, {}, {}, set()
         remaining = budget
-        ordered = sorted(rows, key=lambda x: end < until.get((x[0], x[1].uid), 0), reverse=True)
+        dynamic = 0
+        ordered = sorted(
+            candidates, key=lambda x: end < until.get((x[0], x[1].uid), 0), reverse=True
+        )
         extra = ""
         for level in range(4):
             added = []
@@ -186,11 +272,17 @@ def scan_books(
                     key in chosen
                     or not books[name].recursive
                     or entry.exclude_recursion
-                    or reasons[key] not in ("主关键词未命中", "次级条件不符")
+                    or reasons[key] not in ("主关键词未命中", "次级条件不符", "主次关键词重叠")
                 ):
                     continue
                 expiry = until.get(key, 0)
                 held = end < expiry
+                if exclude and positive_secondary(entry):
+                    reasons[key] = "本轮命中排除词"
+                    if held:
+                        until.pop(key)
+                        starts.pop(key, None)
+                    continue
                 if end + offset <= entry.delay:
                     reasons[key] = "尚未启用"
                     continue
@@ -208,11 +300,27 @@ def scan_books(
                     text = window(end, entry, scans)
                     if extra:
                         text += "\n" + (extra if entry.case_sensitive else extra.casefold())
-                    missing = _matches(entry, text) if entry.depth else "扫描窗口为零"
-                    if missing:
+                    if not entry.depth:
+                        reasons[key] = "扫描窗口为零"
+                        continue
+                    if ranked:
+                        missing = _gate(entry, text, match.mode)
+                        if missing or key not in evidence:
+                            reasons[key] = missing or "无语义候选"
+                            continue
+                        score, reason = evidence[key]
+                        if score < match.threshold:
+                            reasons[key] = f"低于阈值 · {reason}"
+                            continue
+                        if dynamic >= match.limit:
+                            reasons[key] = "召回条数限制"
+                            continue
+                        if level:
+                            reason = f"递归{level} · {reason}"
+                    elif missing := _matches(entry, text):
                         reasons[key] = missing
                         continue
-                    if level:
+                    elif level:
                         reason = f"递归{level}"
                     else:
                         current = messages[end - 1][1]
@@ -243,20 +351,29 @@ def scan_books(
                     groups.add(entry.group)
                 reasons[key] = reason
                 chosen[key] = entry
+                if not held and not entry.constant:
+                    dynamic += 1
                 if not held and (entry.sticky or entry.cooldown):
                     until[key] = end + max(1, entry.sticky)
+                    if configured and (entry.sticky > 1 or entry.cooldown):
+                        starts[key] = (end + offset, hash((match, entry, prompt)))
                 if books[name].recursive and not entry.prevent_recursion:
                     added.append(card.render(entry.content, user))
             if not added or len(extra) >= 65536:
                 break
             extra = (extra + "\n" + "\n".join(added))[:65536]
 
+    # Ranking decides admission only. Keep the author's order even for tied priorities.
+    admitted = (
+        (row for name, row in rows if (name, row.uid) in chosen) if ranked else chosen.values()
+    )
     return Selection(
-        tuple(sorted(chosen.values(), key=lambda row: row.order)),
+        tuple(sorted(admitted, key=lambda row: row.order)),
         tuple(
             Decision(*key, reason, key in chosen, costs.get(key, 0))
             for key, reason in reasons.items()
         ),
+        starts,
     )
 
 

@@ -6,6 +6,7 @@ import secrets
 from dataclasses import asdict, dataclass
 
 from ..roles.store import database
+from .book_vectors import book_items
 from .compression import compact
 from .journal import digest
 from .memory import StoryError
@@ -101,7 +102,7 @@ class Jobs:
         if previous and previous.receipt and s.receipt == previous.receipt:
             raise StoryError("这条任务指令已处理。")
         profile = effective(s.role.profile, s.data.options)
-        if action == "重建" and not profile.embedding_provider:
+        if action == "重建" and not (profile.embedding_provider or profile.book_provider):
             raise StoryError("需先配置向量提供商。")
         if action == "提炼" and profile.memory == "off":
             raise StoryError("本局记忆已关闭。")
@@ -134,22 +135,36 @@ class Jobs:
         try:
             await checkpoint()
             if job.kind == "重建":
-                index = Index(
-                    s.plugin.data_dir,
-                    s.plugin.context,
-                    profile.embedding_provider,
-                    authorize=verify,
-                    write_lock=s.plugin.roles.lock(s.event),
-                )
-                docs = await asyncio.to_thread(documents, profile)
-                notes = [n for n in memories(profile, s.data) if not n.pinned]
-                for name, group, items in (
-                    ("文档", digest("documents", s.role.role_id), docs),
-                    ("记忆", story, notes),
-                ):
+                groups = []
+                provider = profile.embedding_provider
+                if provider:
+                    docs = await asyncio.to_thread(documents, profile)
+                    notes = [n for n in memories(profile, s.data) if not n.pinned]
+                    groups.append(("文档块", provider, digest("documents", s.role.role_id), docs))
+                    groups.append(("记忆", provider, story, notes))
+                if profile.book_provider:
+                    entries = await asyncio.to_thread(
+                        book_items, s.role.tavern, profile, s.data, s.history
+                    )
+                    groups.append(
+                        (
+                            "世界书",
+                            profile.book_provider,
+                            digest("worldbook", s.role.role_id),
+                            list(entries.values()),
+                        )
+                    )
+                for name, provider, group, items in groups:
                     job.detail = name
+                    index = Index(
+                        s.plugin.data_dir,
+                        s.plugin.context,
+                        provider,
+                        authorize=verify,
+                        write_lock=s.plugin.roles.lock(s.event),
+                    )
                     await index.rebuild(group, items, checkpoint, job=story, resume=resume)
-                job.detail = f"文档块 {len(docs)} · 记忆 {len(notes)}"
+                job.detail = " · ".join(f"{name} {len(items)}" for name, _, _, items in groups)
             elif job.kind == "提炼":
                 count, method = await collect(
                     profile,

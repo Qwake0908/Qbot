@@ -26,6 +26,8 @@ class Trace:
     group: bool = False
     caption: str = ""
     cropped: int = 0
+    book_mode: str = ""
+    book_timers: dict = field(default_factory=dict, repr=False)
 
     def item(self, section, uid, reason, selected=False, *, matched=False):
         self.counts[section] += 1
@@ -44,11 +46,19 @@ class Trace:
 
     def lines(self, section=""):
         if section:
-            return [
+            rows = [
+                warning
+                for warning in dict.fromkeys(self.warnings)
+                if section == "明细" or section in warning
+            ]
+            if self.book_mode and section == "世界书":
+                rows.insert(0, f"世界书匹配 · {self.book_mode}")
+            rows.extend(
                 f"{'入选' if used else '跳过'} {uid} · {reason}"
                 for kind, uid, reason, used in sorted(self.details, key=lambda x: not x[3])
                 if section in (kind, "明细")
-            ]
+            )
+            return rows
         rows = [
             f"{'本地模拟' if self.simulation else '本轮'} {self.id} · 预算估算 {self.size}/{self.limit} · {self.elapsed}ms",
         ]
@@ -79,7 +89,9 @@ def lint(card, profile):
         problems.append("开场重复。")
     if profile.auto_compact and profile.budgets.summary < 64:
         problems.append("自动整理已开启，摘要预算过小。")
-    books = ({"card": card.book} if profile.embedded else {}) | dict(profile.books)
+    books = profile.mounted_books(card)
+    if profile.book_match.mode != "keyword" and profile.budgets.books and not profile.book_provider:
+        problems.append("世界书未配置向量提供商，将使用关键词。")
     seen = {}
     for name, book in books.items():
         problems.extend(f"{name} · {line}" for line in book.warnings)

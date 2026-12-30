@@ -2,7 +2,7 @@
 
 import asyncio
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import monotonic
 
 from .cards import Card
@@ -147,9 +147,16 @@ def _examples(budget, trace, profile, card, user):
     trace.took("示例", start)
 
 
-def _books(budget, trace, profile, card, data, history, prompt, user, mock):
+def _books(budget, trace, profile, card, data, history, prompt, user, mock, scores):
     start = monotonic()
-    books = ({"card": card.book} if profile.embedded else {}) | dict(profile.books)
+    books = profile.mounted_books(card)
+    trace.book_mode = profile.book_mode_label
+    if books and profile.budgets.books and profile.book_match.mode != "keyword":
+        if trace.simulation:
+            trace.book_mode = "关键词模拟"
+        elif scores is None:
+            trace.book_mode = "关键词回退"
+        trace.caption += f" · 世界书{trace.book_mode}"
     tail = data.scan_tail
     changes = [
         *data.changes,
@@ -165,9 +172,15 @@ def _books(budget, trace, profile, card, data, history, prompt, user, mock):
         offset=data.offset - len(tail),
         changes=tuple(changes),
         overhead=_estimate(_block("世界书", "") + "\n\n"),
+        match=replace(profile.book_match, mode="keyword")
+        if trace.simulation
+        else profile.book_match,
+        scores=scores,
+        timers=trace.book_timers,
     )
+    trace.book_timers = batch.timers
     for row in batch.decisions:
-        matched = row.reason in ("互斥组", "单书预算不足", "总预算不足")
+        matched = row.reason in ("互斥组", "单书预算不足", "总预算不足", "召回条数限制")
         trace.item("世界书", f"{row.book}#{row.uid}", row.reason, row.selected, matched=matched)
     for row in batch.entries:
         position = row.position
@@ -182,6 +195,7 @@ def _books(budget, trace, profile, card, data, history, prompt, user, mock):
         if not budget.add(order, "世界书", card.render(row.content, user), insert=insert):
             raise ValueError("Book budget mismatch")
     trace.took("世界书", start)
+    trace.times["世界书"] = round(trace.times["世界书"] + trace.times.pop("世界书向量", 0), 1)
 
 
 def _ranked(budget, trace, name, rows, limit, maximum, order):
@@ -243,7 +257,9 @@ def compose(
         50, "早期对话摘要，仅供参考", data.summary, limit=limits.summary
     ):
         trace.warnings.append("摘要因预算不足跳过。")
-    _books(budget, trace, profile, card, data, history, prompt, user, mock or {})
+    _books(
+        budget, trace, profile, card, data, history, prompt, user, mock or {}, hits.get("世界书")
+    )
     _examples(budget, trace, profile, card, user)
     _ranked(
         budget,
@@ -279,6 +295,7 @@ async def retrieve(
     write_lock=None,
     only=None,
     budgeted=True,
+    query_cache=None,
 ):
     """The simulation path cannot invoke a provider, write an index, or fetch a native KB."""
     rows = {}
@@ -306,7 +323,7 @@ async def retrieve(
                     authorize=authorize,
                     write_lock=write_lock,
                 )
-                query = (await index.embed([prompt[:1024]]))[0]
+                query = await index.query(prompt[:1024], query_cache)
             except Exception:
                 trace.warnings.append("向量查询失败，使用词面检索。")
     for name, items in rows.items():

@@ -380,7 +380,8 @@ async def _handle(s, section, args):
         return [
             f"{s.role.role_id} · {s.names[s.cid]} · {s.at} 条",
             f"预设 {profile.preset or '关'} · 风格 {profile.style or '关'} · {profile.mode}",
-            f"世界书 {int(profile.embedded) + len(profile.books)} · 写作素材 {len(profile.materials)}",
+            f"世界书 {int(profile.embedded) + len(profile.books)} · 匹配设置 {profile.book_mode_label}",
+            f"写作素材 {len(profile.materials)}",
             f"文档 {len(profile.documents)} · 内置库引用 {len(profile.native)}",
             f"已确认记忆 {len(s.data.active_notes())} · 本局变量 {len(s.data.variables())}",
         ]

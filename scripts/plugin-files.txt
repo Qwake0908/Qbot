@@ -49,6 +49,7 @@ qbot/roles/state.py
 qbot/roles/store.py
 qbot/roles/tools.py
 qbot/tavern/__init__.py
+qbot/tavern/book_vectors.py
 qbot/tavern/cards.py
 qbot/tavern/compression.py
 qbot/tavern/conditions.py

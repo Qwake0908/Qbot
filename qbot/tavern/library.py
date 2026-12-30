@@ -23,6 +23,7 @@ _OPTIONS = (
         "preset",
         "presets",
         "books",
+        "book_match",
         "materials",
         "documents",
         "memory",
@@ -59,6 +60,24 @@ class Budgets:
 
 
 @dataclass(frozen=True, repr=False)
+class BookMatch:
+    mode: str = "keyword"
+    provider: str = ""
+    threshold: float = 0.50
+    keyword_bonus: float = 0.10
+    limit: int = 2
+    query_prefix: str = ""
+    passage_prefix: str = ""
+    selective_exclude: tuple[str, ...] = ()
+
+    def excludes_selective(self, prompt: str) -> bool:
+        if not self.selective_exclude:
+            return False
+        text = prompt.casefold()
+        return any(term.casefold() in text for term in self.selective_exclude)
+
+
+@dataclass(frozen=True, repr=False)
 class Material:
     category: str
     uid: str
@@ -81,6 +100,7 @@ class Profile:
     scenes: tuple[tuple[str, str], ...] = ()
     scene: str = ""
     books: tuple[tuple[str, Book], ...] = ()
+    book_match: BookMatch = BookMatch()
     materials: tuple[Material, ...] = ()
     documents: tuple[tuple[str, str], ...] = ()
     native: tuple[str, ...] = ()
@@ -103,6 +123,25 @@ class Profile:
     embedded: bool = True
     examples: bool = True
     placement: str = "card"
+
+    @property
+    def book_provider(self) -> str:
+        if self.book_match.mode == "keyword" or not self.budgets.books:
+            return ""
+        return self.book_match.provider or self.embedding_provider
+
+    @property
+    def book_mode_label(self) -> str:
+        if not self.budgets.books or not (self.embedded or self.books):
+            return "已关闭"
+        if self.book_match.mode == "keyword":
+            return "关键词"
+        if not self.book_provider:
+            return "关键词（未配置向量）"
+        return {"semantic": "语义", "hybrid": "混合"}[self.book_match.mode]
+
+    def mounted_books(self, card) -> dict[str, Book]:
+        return ({"card": card.book} if self.embedded else {}) | dict(self.books)
 
 
 def _require(value, message="酒馆配置字段无效"):
@@ -180,10 +219,24 @@ def _grants(data: dict, role: str) -> dict:
     custom = data.get("roles", {}).get(role, {})
     _require(isinstance(custom, dict) and base.keys() | custom.keys() <= _OPTIONS)
     result = base | custom
-    for name in ("budgets",):
+    for name in ("budgets", "book_match"):
         _require(isinstance(base.get(name, {}), dict) and isinstance(custom.get(name, {}), dict))
         result[name] = base.get(name, {}) | custom.get(name, {})
     return result
+
+
+def _book_match(settings: dict) -> BookMatch:
+    _require(settings.keys() <= BookMatch.__dataclass_fields__.keys(), "未知世界书匹配选项")
+    settings["selective_exclude"] = _terms(settings.get("selective_exclude", []))
+    match = BookMatch(**settings)
+    _require(match.mode in ("keyword", "semantic", "hybrid"), "世界书匹配模式无效")
+    _require(type(match.limit) is int and 1 <= match.limit <= 64, "世界书召回条数无效")
+    for value in (match.threshold, match.keyword_bonus):
+        _require(type(value) in (int, float) and 0 <= value <= 1, "世界书匹配分值无效")
+    for value in (match.provider, match.query_prefix, match.passage_prefix):
+        _require(isinstance(value, str) and len(value) <= 160 and value.isprintable())
+    _require(match.provider.strip() == match.provider, "世界书向量提供商标识无效")
+    return match
 
 
 def _documents(grants: dict, groups: dict) -> tuple[str, ...]:
@@ -204,6 +257,7 @@ def _documents(grants: dict, groups: dict) -> tuple[str, ...]:
 
 def _profile(data: dict, role: str, read) -> Profile:
     settings = _grants(data, role)
+    settings["book_match"] = _book_match(settings["book_match"])
     for key in settings.keys() & _SWITCHES:
         _require(type(settings[key]) is bool)
     for key in settings.keys() & (_PROVIDERS | {"native_persona"}):
