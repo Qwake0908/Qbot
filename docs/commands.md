@@ -115,18 +115,18 @@ QQ 和 Telegram 的聊天模型通常每轮接收最近 4 张图片。本次上�
 | `/model 2` | 选择第 2 项，下一条消息生效。角色指定的模型优先 |
 | `/effort` | 查看当前模型、实际档位和可选值 |
 | `/effort low` | 调低思考等级。输入不支持的档位会保留原设置 |
-| `/effort default` 或 `/effort 默认` | 清除自选档位，恢复默认的 `high` |
+| `/effort default` 或 `/effort 默认` | 清除会话偏好，优先用 `high`。没有这一档时由模型决定 |
 | `/provider [序号]` | 管理员查看或切换 AstrBot 提供商 |
 
 `/model` 读取 AstrBot 已启用的聊天模型并沿用其序号，不调整全局设置、语音识别或语音合成。若 `/model` 与 `/状态` 显示不同，请检查角色卡的 `[model]`。
 
 通过 Magpie 同时接入 GPT-6.3 Astra 的两条路由时，`/model`、切换确认、`/状态` 和 `/effort` 会标明「订阅」或「API」。按当前菜单序号选择。切换到 API 后，该会话使用这条路由的请求会产生 API 费用。
 
-DeepSeek-Flash 和 [Kimi Code](https://www.kimi.com/code/docs/kimi-code/models.html) 的 K3.1 Pro、K3.2 Flash 支持 `low`、`high`、`max`。已接入的 GPT 和 MiniMax 还支持 `medium`、`xhigh`。如果切换后的模型不支持已存档位，本次使用 `high`，切回时恢复原档位。
+在 AstrBot 的 `magpie` 来源下启用聊天模型后，Qbot 自动读取[网关提供的思考档位](development.md#思考档位)，无需在插件里登记模型。用 `/effort` 查当前模型的选项，`/状态` 显示实际使用的档位。没有公布可调档位或模型 ID 已指定档位时，Qbot 保留原请求。
 
-`/effort` 和 `/状态` 用 Qbot 的[模型清单](../qbot/chat/effort.py)判断可选档位。新增模型时，先核对 Magpie `/v1/models` 返回的 `reasoning_levels`，再在清单中登记完整的模型 ID 和档位。
+切换模型时保留会话偏好。例如已选 `xhigh`，切到只支持 `low / high / max` 的模型时会暂用 `high`，切回来仍用 `xhigh`。如果连 `high` 也不可用，就由模型决定。偏好保存在插件键值存储中，重载后仍有效。
 
-档位通过 AstrBot 会话标识的 SHA-256 摘要保存在插件键值存储中。重载后仍有效，不改变推理过程展示或开发任务。仅对来源 ID 为 `magpie`、列入清单且尚无后缀的模型附加 [Magpie 档位后缀](https://github.com/yetone/magpie/blob/v0.1.6574/internal/gateway/tiereffort_test.go)，原有搜索选项保持不变。
+网关暂时不可用时，Qbot 会优先沿用最近成功读取的档位。没有可用缓存时，`/effort` 会提示稍后重试，聊天请求照常发送，已保存的偏好保持不变。
 
 ## 定时任务
 

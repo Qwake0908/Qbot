@@ -22,6 +22,7 @@ class EffortTest(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.dict(os.environ, ASTRBOT_ROOT=tmp))
         self.enterContext(patch.object(sys, "path", [str(root.parent), *sys.path]))
         self.main = importlib.import_module(f"{root.name}.main")
+        import httpx
         from astrbot.api.provider import Provider
         from astrbot.api.star import Context
 
@@ -30,10 +31,23 @@ class EffortTest(unittest.IsolatedAsyncioTestCase):
         self.config = {"advanced_users": ["demo:vip"]}
         self.provider = Mock(spec=Provider)
         self.provider.get_model.return_value = CODEX
+        self.provider.get_current_key.return_value = "example"
         self.provider.provider_config = {
+            "api_base": "https://unit.invalid/prefix/v1/",
             "provider_source_id": "magpie",
             "custom_extra_body": {"web_search_options": {}},
         }
+        tiers = ["low", "high", "max"]
+        self.rows = [
+            {"id": CODEX, "reasoning_levels": ["low", "medium", "high", "xhigh", "max"]},
+            {"id": FLASH, "reasoning_levels": tiers},
+            {"id": "kimi-code-cn/k3.1-pro", "reasoning_levels": tiers},
+            {"id": "kimi-code-cn/k3.2-flash", "reasoning_levels": tiers},
+        ]
+        self.get = self.enterContext(patch(
+            "httpx.AsyncHTTPTransport.handle_async_request",
+            side_effect=lambda *_: httpx.Response(200, json={"data": self.rows}),
+        ))
         self.context = Mock(spec=Context)
         self.context.get_using_provider_async = AsyncMock(return_value=self.provider)
         self.reload_plugin()
@@ -200,6 +214,44 @@ class EffortTest(unittest.IsolatedAsyncioTestCase):
         self.provider.get_model.return_value = CODEX
         self.assertEqual(await self.model(event), f"{CODEX}:xhigh")
 
+    async def test_new_magpie_model_reads_its_levels_without_a_plugin_update(self):
+        future = "test/vendor-future"
+        self.provider.get_model.return_value = future
+        self.rows.append({
+            "id": future,
+            "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}],
+        })
+        self.assertIn("可选 low / high。", await self.command(self.event()))
+        await self.command(self.event(), "low")
+        self.assertEqual(await self.model(self.event()), f"{future}:low")
+        self.assertIn("未修改", await self.command(self.event(), "max"))
+        self.get.assert_awaited_once()
+        req = self.get.await_args.args[-1]
+        self.assertEqual(req.method, "GET")
+        self.assertEqual(str(req.url), "https://unit.invalid/prefix/v1/models")
+        self.assertEqual(req.headers["Authorization"], "Bearer example")
+
+    async def test_without_high_the_gateway_chooses_until_a_valid_choice_is_made(self):
+        self.rows[0]["reasoning_levels"] = ["none", "medium"]
+        self.assertIn("由模型决定", await self.command(self.event()))
+        self.assertIsNone(await self.model(self.event()))
+        await self.command(self.event(), "none")
+        self.assertEqual(await self.model(self.event()), f"{CODEX}:none")
+        await self.command(self.event(), "默认")
+        self.assertIsNone(await self.model(self.event()))
+        await self.command(self.event(), "medium")
+        self.assertEqual(await self.model(self.event()), f"{CODEX}:medium")
+
+    async def test_unreachable_catalog_keeps_preferences_and_leaves_request_alone(self):
+        await self.command(self.event(), "low")
+        self.reload_plugin()
+        self.get.side_effect = TimeoutError()
+        self.assertIn("暂时无法读取", await self.command(self.event(), "max"))
+        self.plugin.put_kv_data.assert_not_awaited()
+        self.assertIsNone(await self.model(self.event()))
+        self.assertEqual(await self.model(self.event(), FLASH), FLASH)
+        self.assertEqual(list(self.store.values()), ["low"])
+
     async def test_same_model_from_another_source_is_untouched(self):
         await self.command(self.event(), "low")
         self.provider.provider_config["provider_source_id"] = "other"
@@ -215,6 +267,7 @@ class EffortTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.model(self.event(), CODEX + ":low"), CODEX + ":low")
         role_provider = Mock(spec=self.main.Provider)
         role_provider.provider_config = self.provider.provider_config
+        role_provider.get_current_key.return_value = "example"
         role_provider.get_model.return_value = CODEX
         self.context.get_provider_by_id.return_value = role_provider
         role = Mock(provider="role-provider", model=None)
@@ -231,6 +284,19 @@ class EffortTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.model(self.event()), f"{CODEX}:high")
         self.plugin.get_kv_data.side_effect = OSError()
         self.assertEqual(await self.model(self.event()), f"{CODEX}:high")
+
+    async def test_revoke_while_waiting_for_magpie_does_not_save(self):
+        vip = self.event("vip", admin=False, group="shared")
+        respond = self.get.side_effect
+
+        def revoke(*args):
+            self.config["advanced_users"].clear()
+            return respond(*args)
+
+        self.get.side_effect = revoke
+        self.assertIn("权限已变化", await self.command(vip, "low"))
+        self.get.assert_awaited_once()
+        self.plugin.put_kv_data.assert_not_awaited()
 
     async def test_revoke_while_resolving_provider(self):
         admin = self.event()

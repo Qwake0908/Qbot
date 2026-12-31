@@ -11,7 +11,7 @@
 | 指令、菜单和状态页 | [qbot/commands/](../qbot/commands/) 生成当前会话的指令、分页内容与文字回复，[tavern_menus.py](../qbot/commands/tavern_menus.py) 定义酒馆指令表 |
 | 跨平台图片菜单 | [qbot/menus/](../qbot/menus/) 负责排版、输出复核和图片消息。[browser.py](../qbot/browser.py) 与长文渲染共用 Chromium，逐次创建离线上下文 |
 | 谁能操作 | [qbot/permissions.py](../qbot/permissions.py) 统一判断用户等级、平台和会话权限 |
-| 选择模型、设置思考等级、限制私聊任务创建 | [qbot/chat/](../qbot/chat/) 下的 `models.py`、`effort.py` 和 `tasks.py` |
+| 选择模型、设置思考等级、限制私聊任务创建 | [qbot/chat/](../qbot/chat/) 下的 `models.py`、`effort.py`、`effort_catalog.py` 和 `tasks.py` |
 | 搜索、统计与图片发送 | [magpie.py](../qbot/chat/magpie.py) 适配 MCP，[image_models.py](../qbot/chat/image_models.py) 处理会话的生图偏好，[pictures.py](../qbot/chat/pictures.py) 核验图片并管理临时文件。部署见 [Magpie 工具](magpie.md) |
 | 公网下载与附件 | [web.py](../qbot/chat/web.py) 校验地址和切换线路，[pages.py](../qbot/chat/pages.py) 提取正文，[attachments.py](../qbot/chat/attachments.py) 预取附件并调用原生发送工具 |
 | 角色的加载与可见性 | [qbot/roles/](../qbot/roles/) 下的 `persona.py` 解析角色卡，`access.py` 校验规则，`sessions.py` 保存选择 |
@@ -35,6 +35,14 @@
 请求阶段再次核对权限、选角、原生对话和记忆版本。同一事件中内容和版本都不变的重试可复用检索结果。写作指导和世界书按位置进入系统提示，或以 `_no_save` 临时消息插入 `req.contexts`。重试先撤销上次插入。压缩、分支和读档都保留原始对话。持久数据的边界见[保存与恢复](tavern.md#保存位置与恢复)。
 
 升级宿主时复测指令、等待钩子、原生历史读取和模型请求钩子的先后顺序。停用插件或回滚到不支持 V3 的版本前，先在使用过 V3 的会话切回助手并确认当前对话。旧版不会识别新绑定，AstrBot 本身仍会保留选中的历史。
+
+### 思考档位
+
+[档位查询](../qbot/chat/effort_catalog.py)仅用于来源 ID 为 `magpie` 的聊天模型。AstrBot 的 `get_models()` 只返回 ID，因此插件复用来源的 API 地址、当前密钥、请求头和代理，按需读取 [Magpie 的 `GET /v1/models`](https://github.com/yetone/magpie/blob/v0.1.7867/docs/integrating.md)。按完整模型 ID 匹配 `reasoning_levels` 或 `supported_reasoning_levels[].effort`，只接受[网关支持的档位后缀](https://github.com/yetone/magpie/blob/v0.1.7867/internal/provider/groupeffort.go)。模型是否出现在 `/model` 中仍由 AstrBot 控制。
+
+同一来源和凭据的并发查询共用一次读取。列表在内存里缓存 5 分钟，新模型未命中时，距上次成功读取满 15 秒可提前刷新。请求限时 3 秒，失败后 30 秒内不重复请求。网络故障时旧列表最多使用到上次成功读取后 1 小时，401 或 403 会立即丢弃该缓存。
+
+[档位选择](../qbot/chat/effort.py)使用 AstrBot 会话标识的 SHA-256 摘要作为偏好键。只在本次聊天请求的模型 ID 上追加档位，不修改共享提供商、联网搜索设置或开发任务。升级 Magpie 后，用 `test_effort_catalog.py` 和 `test_effort.py` 复测列表格式、缓存隔离、切换和恢复默认。
 
 ### 聊天图片与错误提示
 
@@ -67,7 +75,7 @@ bash scripts/setup.sh
 
 | 改动 | 优先检查 |
 | --- | --- |
-| 指令和权限 | `test_menus.py`、`test_permissions.py`、`test_effort.py`、`test_private_tasks.py` |
+| 指令和权限 | `test_menus.py`、`test_permissions.py`、`test_effort*.py`、`test_private_tasks.py` |
 | 角色和存档 | `test_cards.py`、`test_role_*.py`、`test_resources.py`、`test_state_tools.py` |
 | 酒馆 | `test_tavern*.py` 覆盖多格式导入、授权、世界书计时与预算、检索降级、记忆、存档、旧数据兼容、撤权和任务重载。原生指令和会话测试使用隔离的 AstrBot SQLite 数据库 |
 | 公网访问与媒体 | `test_public_web.py`、`test_magpie.py`、`test_reply_hooks.py`、`test_illustrations.py` |

@@ -7,6 +7,7 @@ qbot/browser.py
 qbot/chat/__init__.py
 qbot/chat/attachments.py
 qbot/chat/effort.py
+qbot/chat/effort_catalog.py
 qbot/chat/errors.py
 qbot/chat/image_models.py
 qbot/chat/magpie.py

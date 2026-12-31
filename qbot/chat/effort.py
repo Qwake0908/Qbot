@@ -10,25 +10,9 @@ from astrbot.api.star import Star
 
 from ..permissions import Permissions
 from ..roles.persona import Persona
+from .effort_catalog import SUFFIXES, EffortCatalog
 
 DEFAULT = "high"
-# Magpie v0.1.6574 accepts effort suffixes only up to max, even on GPT models
-# advertising higher levels for the separate reasoning_effort body parameter.
-_LEVELS = ("low", "medium", DEFAULT, "xhigh", "max")
-_THREE_LEVELS = ("low", DEFAULT, "max")
-_MODELS = {
-    "kimi-code-cn/k3.1-pro": _THREE_LEVELS,
-    "kimi-code-cn/k3.2-flash": _THREE_LEVELS,
-    "minimax-cn/DeepSeek-Flash": _THREE_LEVELS,
-    "minimax-cn/MiniMax-M4": _LEVELS,
-    "minimax-cn/MiniMax-M3.1-Flash": _LEVELS,
-    "codex/gpt-6.3-astra": _LEVELS,
-    "openai/gpt-6.3-astra": _LEVELS,
-    "codex/gpt-6.2-astra": _LEVELS,
-    "codex/gpt-6.2-sol": _LEVELS,
-    "codex/gpt-6.1-terra": _LEVELS,
-    "codex/gpt-6-luna": _LEVELS,
-}
 
 
 def _key(event: AstrMessageEvent) -> str | None:
@@ -44,8 +28,10 @@ def _key(event: AstrMessageEvent) -> str | None:
     return "effort_v1_" + hashlib.sha256(event.unified_msg_origin.encode()).hexdigest()
 
 
-def _effective(value: object, levels: tuple[str, ...]) -> str:
-    return value if isinstance(value, str) and value in levels else DEFAULT
+def _effective(value: object, levels: tuple[str, ...]) -> str | None:
+    if isinstance(value, str) and value in levels:
+        return value
+    return DEFAULT if DEFAULT in levels else None
 
 
 @dataclass(frozen=True)
@@ -60,17 +46,12 @@ class ChatModel:
                 return f"GPT-6.3 Astra（{route}）"
         return self.name if full else self.name.rsplit("/", 1)[-1]
 
-    @property
-    def levels(self) -> tuple[str, ...]:
-        if self.provider.provider_config.get("provider_source_id") != "magpie":
-            return ()
-        return _MODELS.get(self.name, ())
-
 
 class ChatEffort:
     def __init__(self, star: Star, permissions: Permissions) -> None:
         self.star = star
         self.permissions = permissions
+        self.catalog = EffortCatalog()
 
     async def _model(
         self, event: AstrMessageEvent, model: str | None, provider_id: str | None = None
@@ -97,7 +78,10 @@ class ChatEffort:
         return await self._read_level(_key(event), model)
 
     async def _read_level(self, key: str | None, model: ChatModel) -> str | None:
-        if not key or not model.levels:
+        if not key:
+            return None
+        levels = await self.catalog.levels(model.provider, model.name)
+        if not levels:
             return None
         try:
             saved = await self.star.get_kv_data(key, None)
@@ -106,38 +90,50 @@ class ChatEffort:
                 "Qbot 读取思考等级失败，使用默认值（%s）。", type(exc).__name__
             )
             saved = None
-        return _effective(saved, model.levels)
+        return _effective(saved, levels)
 
     async def command(self, event: AstrMessageEvent, role: Persona | None) -> str:
         key = _key(event)
         if not key:
             return "无法核验当前会话，未修改思考等级。"
         args = event.get_message_str().split()[1:]
+        sender = event.get_sender_id()
         model = await self.current(event, role)
-        if not model or not model.levels:
+        if not model:
             return "当前模型暂不支持 /effort。"
-        levels = model.levels
+        levels = await self.catalog.levels(model.provider, model.name)
+        if levels is None:
+            return "暂时无法读取 Magpie 思考档位，未修改设置，请稍后重试。"
+        if not levels:
+            return "当前模型暂不支持 /effort。"
         options = " / ".join(levels)
         if not args:
             saved = await self.star.get_kv_data(key, None)
             level = _effective(saved, levels)
+            current = f"当前思考等级为 {level}" if level else "当前思考等级由模型决定"
             detail = ""
             if saved is None:
                 detail = "（默认）"
-            elif saved in _LEVELS and saved != level:
+            elif saved in SUFFIXES and saved != level:
                 detail = f"（当前模型不支持已保存的 {saved}，使用默认值）"
             return (
-                f"{model.label(full=True)} 当前思考等级为 {level}{detail}。\n"
+                f"{model.label(full=True)} {current}{detail}。\n"
                 f"可选 {options}。\n/effort 档位 设置，/effort default 恢复默认。"
             )
         choice = args[0].lower()
         if len(args) != 1 or choice not in (*levels, "default", "默认"):
             return f"未修改。当前模型可选 {options}，或用 /effort default 恢复默认。"
-        if key != _key(event) or not self.permissions.can_adjust_chat(event):
+        if (
+            key != _key(event)
+            or sender != event.get_sender_id()
+            or not self.permissions.can_adjust_chat(event)
+        ):
             return "会话或权限已变化，未修改思考等级。"
         value = choice if choice in levels else None
         await self.star.put_kv_data(key, value)
         if value is None:
+            if DEFAULT not in levels:
+                return "已清除会话偏好，当前思考等级由模型决定。"
             return f"当前会话已恢复默认思考等级 {DEFAULT}。"
         return f"当前会话的思考等级已设为 {value}。"
 

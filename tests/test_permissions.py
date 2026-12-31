@@ -38,6 +38,15 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         self.config = AstrBotConfig(str(self.path), schema=self.schema)
         self.config.save_config({"excluded_qq_groups": ["demo:123:group"]})
         self.plugin = self.entry.QbotPlugin(Mock(spec=Context), self.config)
+        self.gateway = self.enterContext(patch(
+            f"{root.name}.qbot.chat.effort_catalog._download",
+            return_value={
+                "minimax-cn/DeepSeek-Flash": ("low", "high", "max"),
+                "codex/gpt-6.2-sol": ("high", "xhigh"),
+                "codex/gpt-6.3-astra": ("high", "xhigh"),
+                "openai/gpt-6.3-astra": ("high", "xhigh"),
+            },
+        ))
         self.commands = {
             f.command_name: handler
             for handler in star_handlers_registry.get_handlers_by_module_name(
@@ -386,6 +395,15 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         self.plugin.put_kv_data.assert_not_awaited()
         self.plugin.delete_kv_data.assert_not_awaited()
 
+    def magpie_provider(self, model):
+        provider = Mock(spec=self.entry.Provider)
+        provider.provider_config = {
+            "provider_source_id": "magpie", "api_base": "https://gateway.invalid/v1",
+        }
+        provider.get_model.return_value = model
+        provider.get_current_key.return_value = "example"
+        return provider
+
     def status_setup(self):
         from astrbot.core.provider import func_tool_manager
 
@@ -393,12 +411,8 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         self.plugin.get_kv_data = AsyncMock(return_value=None)
         self.plugin.put_kv_data = AsyncMock()
         ctx = self.plugin.context
-        self.provider = Mock(spec=self.entry.Provider)
-        self.provider.provider_config = {
-            "provider_source_id": "magpie",
-            "custom_extra_body": {"web_search_options": {}},
-        }
-        self.provider.get_model.return_value = "minimax-cn/DeepSeek-Flash"
+        self.provider = self.magpie_provider("minimax-cn/DeepSeek-Flash")
+        self.provider.provider_config["custom_extra_body"] = {"web_search_options": {}}
         ctx.get_using_provider_async.return_value = self.provider
         ctx.get_config.return_value = {
             "provider_ltm_settings": {"group_message_history_enable": True}
@@ -654,6 +668,19 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("统计计算", status)
         self.assertNotIn("图片搜索", status)
 
+    async def test_status_effort_and_requests_share_the_current_gateway_catalog(self):
+        self.status_setup()
+        self.plugin._persona = AsyncMock(return_value=None)
+        self.provider.get_model.return_value = "example/new-chat-model"
+        self.gateway.return_value = {"example/new-chat-model": ("low", "high")}
+        self.plugin.get_kv_data.return_value = "low"
+        self.assertIn("思考等级 low", await self.invoke(self.event("状态")))
+        self.assertIn("可选 low / high。", await self.invoke(self.event("effort")))
+        req = self.entry.ProviderRequest()
+        await self.plugin.apply_effort(self.event("问题"), req)
+        self.assertEqual(req.model, "example/new-chat-model:low")
+        self.gateway.assert_awaited_once()
+
     async def test_status_role_overrides_effort_and_filters_without_opening_saves(self):
         self.status_setup()
         self.plugin._persona = AsyncMock(return_value=self.entry.Persona(
@@ -744,9 +771,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
     async def test_qq_group_chat_settings_use_qbot_permissions(self):
         self.plugin._persona = AsyncMock(return_value=None)
         self.plugin.put_kv_data = AsyncMock()
-        provider = Mock(spec=self.entry.Provider)
-        provider.provider_config = {"provider_source_id": "magpie"}
-        provider.get_model.return_value = "minimax-cn/DeepSeek-Flash"
+        provider = self.magpie_provider("minimax-cn/DeepSeek-Flash")
         self.plugin.context.get_using_provider_async.return_value = provider
         for webhook in (False, True):
             event = await self.qq_group("effort low", [], webhook=webhook)
@@ -762,13 +787,10 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
     async def test_model_and_effort_use_current_advanced_membership(self):
         from astrbot.api.provider import ProviderType
 
-        first = Mock(spec=self.entry.Provider)
-        second = Mock(spec=self.entry.Provider)
-        first.get_model.return_value = "minimax-cn/DeepSeek-Flash"
-        second.get_model.return_value = "codex/gpt-6.2-sol"
+        first = self.magpie_provider("minimax-cn/DeepSeek-Flash")
+        second = self.magpie_provider("codex/gpt-6.2-sol")
         first.meta.return_value.id = "primary"
         second.meta.return_value.id = "secondary"
-        first.provider_config = second.provider_config = {"provider_source_id": "magpie"}
         providers = [first, second]
         selected = {}
         ctx = self.plugin.context
@@ -833,9 +855,7 @@ class PermissionTest(unittest.IsolatedAsyncioTestCase):
         labels = ("GPT-6.3 Astra（订阅）", "GPT-6.3 Astra（API）")
         providers = []
         for route in routes:
-            provider = Mock(spec=self.entry.Provider)
-            provider.provider_config = {"provider_source_id": "magpie"}
-            provider.get_model.return_value = f"{route}/gpt-6.3-astra"
+            provider = self.magpie_provider(f"{route}/gpt-6.3-astra")
             provider.meta.return_value.id = f"magpie/{route}/gpt-6.3-astra"
             providers.append(provider)
         ctx.get_all_providers.return_value = providers
