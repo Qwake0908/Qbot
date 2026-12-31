@@ -78,6 +78,7 @@ class EffortTest(unittest.IsolatedAsyncioTestCase):
         result = await self.plugin.effort_command(event)
         self.assertIsInstance(result, self.main.MessageEventResult)
         self.assertTrue(result.chain[0].text.strip())
+        return result.chain[0].text
 
     async def model(self, event, model=None):
         req = self.main.ProviderRequest(model=model)
@@ -169,6 +170,35 @@ class EffortTest(unittest.IsolatedAsyncioTestCase):
             await self.command(self.event(), invalid)
         self.plugin.put_kv_data.assert_not_awaited()
         self.assertEqual(await self.model(self.event()), f"{FLASH}:max")
+
+    async def test_kimi_levels_apply_to_this_session_and_reset_to_high(self):
+        for model in ("kimi-code-cn/k3.1-pro", "kimi-code-cn/k3.2-flash"):
+            with self.subTest(model=model):
+                self.provider.get_model.return_value = model
+                group = self.event("vip", admin=False, group="shared")
+                other = self.event("member", admin=False, group="shared")
+                info = await self.command(group)
+                self.assertIn("high（默认）", info)
+                self.assertIn("可选 low / high / max。", info)
+                for level in ("low", "high", "max"):
+                    await self.command(group, level)
+                    self.assertEqual(await self.model(other), f"{model}:{level}")
+                self.assertEqual(await self.model(self.event()), f"{model}:high")
+                for invalid in ("medium", "xhigh"):
+                    self.assertIn("未修改", await self.command(group, invalid))
+                self.assertEqual(await self.model(other), f"{model}:max")
+                self.assertEqual(await self.model(other, f"{model}:low"), f"{model}:low")
+                await self.command(group, "default")
+                self.assertEqual(await self.model(other), f"{model}:high")
+
+    async def test_kimi_fallback_does_not_overwrite_another_models_level(self):
+        event = self.event()
+        await self.command(event, "xhigh")
+        self.provider.get_model.return_value = "kimi-code-cn/k3.1-pro"
+        self.assertIn("不支持已保存的 xhigh", await self.command(event))
+        self.assertEqual(await self.model(event), "kimi-code-cn/k3.1-pro:high")
+        self.provider.get_model.return_value = CODEX
+        self.assertEqual(await self.model(event), f"{CODEX}:xhigh")
 
     async def test_same_model_from_another_source_is_untouched(self):
         await self.command(self.event(), "low")

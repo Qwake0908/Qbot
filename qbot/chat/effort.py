@@ -15,8 +15,11 @@ DEFAULT = "high"
 # Magpie v0.1.6574 accepts effort suffixes only up to max, even on GPT models
 # advertising higher levels for the separate reasoning_effort body parameter.
 _LEVELS = ("low", "medium", DEFAULT, "xhigh", "max")
+_THREE_LEVELS = ("low", DEFAULT, "max")
 _MODELS = {
-    "minimax-cn/DeepSeek-Flash": ("low", DEFAULT, "max"),
+    "kimi-code-cn/k3.1-pro": _THREE_LEVELS,
+    "kimi-code-cn/k3.2-flash": _THREE_LEVELS,
+    "minimax-cn/DeepSeek-Flash": _THREE_LEVELS,
     "minimax-cn/MiniMax-M4": _LEVELS,
     "minimax-cn/MiniMax-M3.1-Flash": _LEVELS,
     "codex/gpt-6.3-astra": _LEVELS,
